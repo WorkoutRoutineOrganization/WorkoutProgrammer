@@ -1,0 +1,16 @@
+[package]
+name = "workout-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = "0.8"
+serde.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+workout-core = { path = "../core" }
+
+[dev-dependencies]
+http-body-util = "0.1"
+serde_json = "1"
+tower = { version = "0.5", features = ["util"] }
