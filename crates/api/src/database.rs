@@ -7,9 +7,10 @@ use rusqlite::Connection;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
+    include_str!("../migrations/003_goals.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
@@ -75,6 +76,8 @@ pub(crate) fn invalid_column(
 
 #[cfg(test)]
 mod tests {
+    use workout_core::Goal;
+
     use super::*;
 
     #[test]
@@ -93,5 +96,40 @@ mod tests {
 
         assert_eq!(database.search_exercises("zercher").unwrap().len(), 1);
         assert!(database.programs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_database_with_the_old_goals_gets_the_new_ones() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS[0]).unwrap();
+        connection.execute_batch(MIGRATIONS[1]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO exercises (name, lookup_name, goal, min_reps, max_reps) VALUES
+                     ('Old lift', 'old lift', 'olympic_lift', 1, 2),
+                     ('Old pull', 'old pull', 'pull', 2, 4),
+                     ('Old squat', 'old squat', 'strength', 3, 6),
+                     ('Old curl', 'old curl', 'bodybuilding', 10, 15);
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+
+        let database = Database::prepare(connection).unwrap();
+
+        let found: Vec<_> = database
+            .search_exercises("old")
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.goal, e.rep_range.min(), e.rep_range.max()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Old curl".to_owned(), Goal::Bodybuilding, 10, 15),
+                ("Old lift".to_owned(), Goal::Competition, 1, 2),
+                ("Old pull".to_owned(), Goal::MaxPower, 2, 4),
+                ("Old squat".to_owned(), Goal::GeneralStrength, 3, 6),
+            ]
+        );
     }
 }

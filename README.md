@@ -44,12 +44,12 @@ Each exercise in the list has a goal, which sets its suggested reps per set unle
 
 | Goal | Reps per set | Examples |
 |---|---|---|
-| Olympic lift | 1–3 | Snatch, clean, clean and jerk |
-| Pull | 1–5 | Snatch pull, clean pull |
-| Strength | 1–12 | Squats, presses, deadlift |
+| Competition | 1–3 | Snatch, clean, clean and jerk |
+| Max power | 1–5 | Snatch pull, clean pull |
+| General strength | 1–12 | Squats, presses, deadlift |
 | Bodybuilding | 8–20 | Curl, leg press, lateral raise |
 
-The ranges are coaching defaults, not limits set by research. Strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
+The ranges are coaching defaults, not limits set by research. General strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
 
 They combine with the intensity like this:
 
@@ -97,7 +97,7 @@ The response has the same `weeks` in the same order, each with its `workouts`. E
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
-`POST /api/exercises` adds an exercise. Goal is `olympic_lift`, `pull`, `strength` or `bodybuilding`. `min_reps` and `max_reps` are optional.
+`POST /api/exercises` adds an exercise. Goal is `competition`, `max_power`, `general_strength` or `bodybuilding`. `min_reps` and `max_reps` are optional.
 
 ```json
 { "name": "Zottman curl", "goal": "bodybuilding", "min_reps": 10, "max_reps": 15 }

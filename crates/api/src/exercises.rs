@@ -47,7 +47,7 @@ impl fmt::Display for AddError {
             Self::InvalidRepRange(error) => error.fmt(f),
             Self::TooManyStrengthReps => write!(
                 f,
-                "Strength exercises can have at most {MAX_CHOSEN_REPS} reps."
+                "General strength exercises can have at most {MAX_CHOSEN_REPS} reps."
             ),
             Self::AlreadyExists { name } => write!(f, "{name} is already in the list."),
             Self::Database(error) => error.fmt(f),
@@ -145,7 +145,7 @@ impl Database {
             new.max_reps.unwrap_or(usual.max()),
         )
         .map_err(AddError::InvalidRepRange)?;
-        if new.goal == Goal::Strength && rep_range.max() > MAX_CHOSEN_REPS {
+        if new.goal == Goal::GeneralStrength && rep_range.max() > MAX_CHOSEN_REPS {
             return Err(AddError::TooManyStrengthReps);
         }
 
@@ -214,7 +214,7 @@ mod tests {
     fn new_exercise(name: &str) -> NewExercise {
         NewExercise {
             name: name.to_owned(),
-            goal: Goal::Strength,
+            goal: Goal::GeneralStrength,
             min_reps: None,
             max_reps: None,
         }

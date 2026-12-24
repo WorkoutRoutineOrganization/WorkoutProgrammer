@@ -178,11 +178,11 @@ async fn an_added_exercise_can_be_found_and_used() {
 async fn explains_why_an_exercise_was_not_added() {
     let cases = [
         (
-            json!({ "name": "SNATCH", "goal": "olympic_lift" }),
+            json!({ "name": "SNATCH", "goal": "competition" }),
             StatusCode::CONFLICT,
         ),
         (
-            json!({ "name": " ", "goal": "pull" }),
+            json!({ "name": " ", "goal": "max_power" }),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
@@ -190,7 +190,7 @@ async fn explains_why_an_exercise_was_not_added() {
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
-            json!({ "name": "Long squat", "goal": "strength", "max_reps": 13 }),
+            json!({ "name": "Long squat", "goal": "general_strength", "max_reps": 13 }),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
