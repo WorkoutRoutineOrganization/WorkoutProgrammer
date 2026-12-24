@@ -32,10 +32,11 @@ pub enum Volume {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Prescription {
     pub sets: u8,
-    pub reps: u8,
-    /// `None` when the exercise needs more reps than the level is meant for. The
-    /// weight is then chosen by effort: one that leaves one to three reps in
-    /// reserve.
+    /// `None` when the exercise needs more reps than the level is meant for. Any
+    /// reps in the exercise's range will do then, with a weight that leaves one to
+    /// three in reserve.
+    pub reps: Option<u8>,
+    /// `None` when `reps` is.
     pub percent_of_one_rep_max: Option<u8>,
 }
 
@@ -161,12 +162,20 @@ const PREFERRED_SETS: u8 = 6;
 /// The most sets given for one exercise in one workout.
 const MAX_SETS: u8 = 10;
 
-/// Chooses the work for an exercise from the week's settings and the exercise's
-/// suggested rep range.
+/// The most reps per set that get a percentage. The curves are fitted to 1 to 10
+/// reps, and are close enough at 11 and 12.
+pub const MAX_CHOSEN_REPS: u8 = 12;
+
+/// Chooses the work for an exercise from the week's settings, the exercise's
+/// suggested rep range, and the reps per set the user chose for it, if any.
 ///
-/// Volume sets the total reps. The sets are as short as the level and the rep
-/// range allow, unless that takes more than [`PREFERRED_SETS`] sets. The level's
-/// curve then gives the percentage for that many reps.
+/// Volume sets the total reps. Chosen reps are used as they are. Otherwise, the
+/// sets are as short as the level and the rep range allow, unless that takes more
+/// than [`PREFERRED_SETS`] sets. The level's curve then gives the percentage for
+/// that many reps.
+///
+/// Max ignores chosen reps, because its curve is close to the most a person can
+/// lift for each number of reps, which can't be repeated for several sets.
 ///
 /// An exercise whose range starts above the level's optimal reps uses
 /// [`by_effort`] instead. Without a rep range, only the level limits the reps.
@@ -174,53 +183,49 @@ pub fn prescribe(
     intensity: Intensity,
     volume: Volume,
     rep_range: Option<RepRange>,
+    chosen_reps: Option<u8>,
 ) -> Prescription {
     let setting = intensity.setting();
-    let (mut min_reps, mut max_reps) = (setting.min_optimal_reps, setting.max_optimal_reps);
-    if let Some(range) = rep_range {
-        if range.min() > max_reps {
-            return by_effort(intensity, volume, range);
-        }
-        max_reps = max_reps.min(range.max());
-        min_reps = min_reps.max(range.min()).min(max_reps);
-    }
     let total_reps = setting.total_reps(volume);
-    let reps = total_reps
-        .div_ceil(PREFERRED_SETS)
-        .clamp(min_reps, max_reps);
+    let chosen_reps = chosen_reps.filter(|_| intensity != Intensity::Max);
+    let reps = if let Some(reps) = chosen_reps {
+        reps
+    } else {
+        let (mut min_reps, mut max_reps) = (setting.min_optimal_reps, setting.max_optimal_reps);
+        if let Some(range) = rep_range {
+            if range.min() > max_reps {
+                return by_effort(volume);
+            }
+            max_reps = max_reps.min(range.max());
+            min_reps = min_reps.max(range.min()).min(max_reps);
+        }
+        total_reps
+            .div_ceil(PREFERRED_SETS)
+            .clamp(min_reps, max_reps)
+    };
     // Round up to reach the total, unless that goes over the level's maximum.
+    // One set of the chosen reps can still be more than that.
     let sets = total_reps
         .div_ceil(reps)
         .min(setting.max_total_reps / reps)
-        .min(MAX_SETS);
+        .clamp(1, MAX_SETS);
     Prescription {
         sets,
-        reps,
+        reps: Some(reps),
         percent_of_one_rep_max: Some(setting.percent_for_reps.at(f64::from(reps)).round() as u8),
     }
 }
 
-/// The work for exercises that need more reps than the level is meant for:
-/// intensity picks the reps, from the bottom of the range in a max week to the
-/// top in a light week, and volume picks the sets. Both are this project's choice.
-fn by_effort(intensity: Intensity, volume: Volume, range: RepRange) -> Prescription {
-    let width = u16::from(range.max() - range.min());
-    let sixths_from_bottom = match intensity {
-        Intensity::Max => 0,
-        Intensity::HeavyPlus => 1,
-        Intensity::Heavy => 2,
-        Intensity::ModeratePlus => 3,
-        Intensity::Moderate => 4,
-        Intensity::LightPlus => 5,
-        Intensity::Light => 6,
-    };
+/// The work for exercises that need more reps than the level is meant for. Only
+/// the sets are set, by volume, and how many is this project's choice.
+fn by_effort(volume: Volume) -> Prescription {
     Prescription {
         sets: match volume {
             Volume::Low => 2,
             Volume::Medium => 3,
             Volume::High => 4,
         },
-        reps: range.min() + (width * sixths_from_bottom / 6) as u8,
+        reps: None,
         percent_of_one_rep_max: None,
     }
 }
@@ -235,11 +240,19 @@ mod tests {
         Some(RepRange::new(min, max).unwrap())
     }
 
+    fn described(work: Prescription) -> (u8, u8, u8) {
+        (
+            work.sets,
+            work.reps.unwrap(),
+            work.percent_of_one_rep_max.unwrap(),
+        )
+    }
+
     /// Sets, reps and percentage for low, medium and high volume.
     fn schemes(intensity: Intensity, rep_range: Option<RepRange>) -> [(u8, u8, u8); 3] {
         VOLUMES.map(|volume| {
-            let work = prescribe(intensity, volume, rep_range);
-            (work.sets, work.reps, work.percent_of_one_rep_max.unwrap())
+            let work = prescribe(intensity, volume, rep_range, None);
+            described(work)
         })
     }
 
@@ -321,16 +334,47 @@ mod tests {
     }
 
     #[test]
-    fn high_rep_exercises_use_their_own_range() {
-        let work = Intensity::ALL.map(|intensity| {
-            let work = prescribe(intensity, Volume::Medium, range(8, 20));
-            assert_eq!(work.percent_of_one_rep_max, None);
-            (work.sets, work.reps)
-        });
-        assert_eq!(
-            work,
-            [(3, 8), (3, 10), (3, 12), (3, 14), (3, 16), (3, 18), (3, 20)]
-        );
+    fn high_rep_exercises_only_get_sets() {
+        for intensity in Intensity::ALL {
+            let work = prescribe(intensity, Volume::Medium, range(8, 20), None);
+            assert_eq!(
+                (work.sets, work.reps, work.percent_of_one_rep_max),
+                (3, None, None)
+            );
+        }
+    }
+
+    #[test]
+    fn chosen_reps_get_the_weight_for_them() {
+        let squat = |intensity, volume, reps| {
+            described(prescribe(intensity, volume, range(1, 12), Some(reps)))
+        };
+        assert_eq!(squat(Intensity::Light, Volume::High, 10), (3, 10, 51));
+        assert_eq!(squat(Intensity::Moderate, Volume::Medium, 8), (3, 8, 60));
+        assert_eq!(squat(Intensity::Heavy, Volume::Medium, 8), (2, 8, 71));
+        assert_eq!(squat(Intensity::HeavyPlus, Volume::Low, 12), (1, 12, 63));
+        // Max stays at singles.
+        assert_eq!(squat(Intensity::Max, Volume::Low, 12), (4, 1, 98));
+    }
+
+    #[test]
+    fn every_chosen_rep_count_gives_usable_work() {
+        for intensity in Intensity::ALL {
+            let setting = intensity.setting();
+            for volume in VOLUMES {
+                for reps in 1..=MAX_CHOSEN_REPS {
+                    let work = prescribe(intensity, volume, None, Some(reps));
+                    let (sets, reps, percent) = described(work);
+                    let context = format!("{intensity:?} {volume:?}: {work:?}");
+                    assert!((1..=MAX_SETS).contains(&sets), "{context}");
+                    assert!(
+                        sets == 1 || sets * reps <= setting.max_total_reps,
+                        "{context}"
+                    );
+                    assert!((45..=98).contains(&percent), "{context}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -340,14 +384,14 @@ mod tests {
                 for intensity in Intensity::ALL {
                     let setting = intensity.setting();
                     for volume in VOLUMES {
-                        let work = prescribe(intensity, volume, range(min, max));
+                        let work = prescribe(intensity, volume, range(min, max), None);
                         let context = format!("{min}-{max} {intensity:?} {volume:?}: {work:?}");
-                        assert!((min..=max).contains(&work.reps), "{context}");
                         assert!((1..=MAX_SETS).contains(&work.sets), "{context}");
-                        if let Some(percent) = work.percent_of_one_rep_max {
-                            assert!(work.reps <= setting.max_optimal_reps, "{context}");
-                            assert!(work.sets * work.reps <= setting.max_total_reps, "{context}");
-                            assert!((55..=100).contains(&percent), "{context}");
+                        assert_eq!(work.reps.is_some(), work.percent_of_one_rep_max.is_some());
+                        if let Some(reps) = work.reps {
+                            assert!((min..=max).contains(&reps), "{context}");
+                            assert!(reps <= setting.max_optimal_reps, "{context}");
+                            assert!(work.sets * reps <= setting.max_total_reps, "{context}");
                         }
                     }
                 }

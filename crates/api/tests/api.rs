@@ -166,7 +166,7 @@ async fn an_added_exercise_can_be_found_and_used() {
             "name": "zottman CURL",
             "rep_range": { "min": 10, "max": 20 },
             "sets": 2,
-            "reps": 10,
+            "reps": null,
             "percent_of_one_rep_max": null,
         })
     );
@@ -185,6 +185,10 @@ async fn explains_why_an_exercise_was_not_added() {
         ),
         (
             json!({ "name": "Curl 21s", "goal": "bodybuilding", "min_reps": 21 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "name": "Long squat", "goal": "strength", "max_reps": 13 }),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
@@ -207,7 +211,10 @@ async fn a_saved_program_can_be_listed_and_opened() {
             { "intensity": "heavy", "volume": "medium" },
             { "intensity": "light_plus", "volume": "low" },
         ],
-        "exercises": [{ "name": "Snatch", "days": ["monday", "friday"] }],
+        "exercises": [
+            { "name": "Snatch", "days": ["monday", "friday"] },
+            { "name": "Back squat", "days": ["friday"], "reps": 8 },
+        ],
     });
     let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;
 

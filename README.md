@@ -35,7 +35,7 @@ The ranges and curves are the project owner's. How the total is split is this pr
 
 Known limits:
 
-- **The curves are only used up to 6 reps per set**, the most any intensity allows. All of them except Max are fitted to a chart that covers 1 to 10 reps, and drop too fast past that. At 20 reps, Light and Moderate are below zero.
+- **The curves are only used up to 12 reps per set.** All of them except Max are fitted to a chart that covers 1 to 10 reps, and drop too fast past that. At 20 reps, Light and Moderate are below zero.
 - **Totals are for one exercise in one workout.** Nothing limits the total work across a workout or week.
 
 ## Suggested reps
@@ -48,16 +48,20 @@ Each exercise in the list has a goal, which sets its suggested reps per set unle
 | Strength | 1–12 | Squats, presses, deadlift |
 | Bodybuilding | 8–20 | Curl, leg press, lateral raise |
 
-The ranges are coaching defaults, not limits set by research. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
+The ranges are coaching defaults, not limits set by research. Strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
 
 They combine with the intensity like this:
 
 - **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so a snatch gets 10 × 3 at 65%. No exercise gets more than 10 sets.
-- **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, intensity picks the reps and volume picks the sets. Reps go from the top of the range in a light week to the bottom in a max week, with 2, 3 or 4 sets. There is no percentage. Pick a weight that leaves 1–3 reps in reserve.
+- **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, volume picks 2, 3 or 4 sets, and there is no exact rep count or percentage. Any reps in the suggested range will do, with a weight that leaves 1–3 in reserve.
 - **The exercise needs fewer reps than the intensity asks for:** it gets the top of its own range, at the percentage for those reps.
 - **The exercise isn't in the list:** only the intensity limits the reps.
 
-A squat's 1–12 reps overlap with every intensity, so squats still stop at 6 reps per set.
+### Choosing the reps yourself
+An intensity never picks more than 6 reps per set, so choose the reps for an exercise to get longer sets. They must be within its suggested reps and at most 12. Volume still sets the total reps, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
+
+- **Max weeks stay at singles.** That curve is close to the most a person can lift for each number of reps, which can't be repeated for several sets.
+- **Long sets come out light.** At 12 reps, every other intensity except Heavy+ is below 60%. Loads above 60% [build more strength](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/).
 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
@@ -85,9 +89,9 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 }
 ```
 
-Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `percent_of_one_rep_max` is `null` when the exercise needs more reps than the intensity allows.
+The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when the exercise needs more reps than the intensity allows.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 

@@ -3,7 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::intensity::{Intensity, Prescription, Volume, prescribe};
+use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -20,6 +20,9 @@ pub enum Day {
 
 /// The most weeks in one program.
 pub const MAX_WEEKS: usize = 52;
+
+/// The reps that can be chosen for an exercise that isn't in the list.
+const ANY_CHOSEN_REPS: RepRange = RepRange::up_to(MAX_CHOSEN_REPS);
 
 /// The weeks to plan, in order, and the exercises to do in each of them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +43,10 @@ pub struct WeekSettings {
 pub struct ExercisePlan {
     pub name: String,
     pub days: BTreeSet<Day>,
+    /// The reps per set, up to [`MAX_CHOSEN_REPS`]. Left out, the week's settings
+    /// choose them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reps: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,6 +86,7 @@ pub enum RequestError {
     BlankName,
     NoDays { exercise: String },
     DuplicateExercise { exercise: String },
+    RepsOutsideRange { exercise: String, range: RepRange },
 }
 
 impl fmt::Display for RequestError {
@@ -92,6 +100,12 @@ impl fmt::Display for RequestError {
             Self::DuplicateExercise { exercise } => {
                 write!(f, "{exercise} is listed more than once.")
             }
+            Self::RepsOutsideRange { exercise, range } => write!(
+                f,
+                "Reps for {exercise} must be within its suggested {} to {}, and at most {MAX_CHOSEN_REPS}.",
+                range.min(),
+                range.max()
+            ),
         }
     }
 }
@@ -106,7 +120,7 @@ pub fn generate_program(
     request: &ProgramRequest,
     rep_ranges: &HashMap<String, RepRange>,
 ) -> Result<Program, RequestError> {
-    validate(request)?;
+    validate(request, rep_ranges)?;
 
     let weeks = request
         .weeks
@@ -138,7 +152,12 @@ fn generate_week(
                     PlannedExercise {
                         name: name.to_owned(),
                         rep_range,
-                        prescription: prescribe(settings.intensity, settings.volume, rep_range),
+                        prescription: prescribe(
+                            settings.intensity,
+                            settings.volume,
+                            rep_range,
+                            exercise.reps,
+                        ),
                     }
                 })
                 .collect(),
@@ -147,7 +166,10 @@ fn generate_week(
     Week { settings, workouts }
 }
 
-fn validate(request: &ProgramRequest) -> Result<(), RequestError> {
+fn validate(
+    request: &ProgramRequest,
+    rep_ranges: &HashMap<String, RepRange>,
+) -> Result<(), RequestError> {
     if request.weeks.is_empty() {
         return Err(RequestError::NoWeeks);
     }
@@ -172,6 +194,15 @@ fn validate(request: &ProgramRequest) -> Result<(), RequestError> {
             return Err(RequestError::DuplicateExercise {
                 exercise: name.to_owned(),
             });
+        }
+        if let Some(reps) = exercise.reps {
+            let range = rep_ranges.get(name).copied().unwrap_or(ANY_CHOSEN_REPS);
+            if reps > MAX_CHOSEN_REPS || !range.contains(reps) {
+                return Err(RequestError::RepsOutsideRange {
+                    exercise: name.to_owned(),
+                    range,
+                });
+            }
         }
     }
     Ok(())
@@ -198,6 +229,7 @@ mod tests {
                 .map(|(name, days)| ExercisePlan {
                     name: (*name).to_owned(),
                     days: days.iter().copied().collect(),
+                    reps: None,
                 })
                 .collect(),
         }
@@ -243,7 +275,7 @@ mod tests {
         for week in &program.weeks {
             assert_eq!(
                 week.workouts[0].exercises[0].prescription,
-                prescribe(week.settings.intensity, week.settings.volume, None)
+                prescribe(week.settings.intensity, week.settings.volume, None, None)
             );
         }
     }
@@ -278,13 +310,28 @@ mod tests {
         assert_eq!(exercises[0].rep_range, Some(curl));
         assert_eq!(
             exercises[0].prescription,
-            prescribe(Intensity::Heavy, Volume::Low, Some(curl))
+            prescribe(Intensity::Heavy, Volume::Low, Some(curl), None)
         );
         assert_eq!(exercises[1].rep_range, None);
         assert_eq!(
             exercises[1].prescription,
-            prescribe(Intensity::Heavy, Volume::Low, None)
+            prescribe(Intensity::Heavy, Volume::Low, None, None)
         );
+    }
+
+    #[test]
+    fn chosen_reps_must_suit_the_exercise() {
+        let rep_ranges = HashMap::from([("Snatch".to_owned(), RepRange::new(1, 3).unwrap())]);
+        let is_allowed = |name: &str, reps: u8| {
+            let mut request = request(&[(name, &[Day::Monday])]);
+            request.exercises[0].reps = Some(reps);
+            generate_program(&request, &rep_ranges).is_ok()
+        };
+        assert!(is_allowed("Snatch", 3));
+        assert!(!is_allowed("Snatch", 4));
+        assert!(is_allowed("Mystery", 12));
+        assert!(!is_allowed("Mystery", 13));
+        assert!(!is_allowed("Mystery", 0));
     }
 
     #[test]

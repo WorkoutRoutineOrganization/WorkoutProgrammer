@@ -177,9 +177,10 @@ impl From<AddError> for ApiError {
         let status = match error {
             AddError::Database(error) => return error.into(),
             AddError::AlreadyExists { .. } => StatusCode::CONFLICT,
-            AddError::BlankName | AddError::LongName | AddError::InvalidRepRange(_) => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            AddError::BlankName
+            | AddError::LongName
+            | AddError::InvalidRepRange(_)
+            | AddError::TooManyStrengthReps => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {
             status,

@@ -35,6 +35,15 @@ impl RepRange {
         }
     }
 
+    /// From one rep to `max`, which must be at least one.
+    pub(crate) const fn up_to(max: u8) -> Self {
+        Self { min: 1, max }
+    }
+
+    pub fn contains(self, reps: u8) -> bool {
+        (self.min..=self.max).contains(&reps)
+    }
+
     pub fn min(self) -> u8 {
         self.min
     }
