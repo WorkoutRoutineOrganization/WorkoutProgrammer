@@ -244,6 +244,20 @@ mod tests {
     }
 
     #[test]
+    fn slow_pulls_are_for_strength_and_push_presses_for_power() {
+        let db = Database::in_memory().unwrap();
+        for (name, goal) in [
+            ("Snatch deadlift", Goal::GeneralStrength),
+            ("Clean deadlift", Goal::GeneralStrength),
+            ("Push press", Goal::MaxPower),
+            ("Snatch push press", Goal::MaxPower),
+        ] {
+            let found = db.search_exercises(name).unwrap();
+            assert_eq!((found[0].name.as_str(), found[0].goal), (name, goal));
+        }
+    }
+
+    #[test]
     fn search_puts_names_that_start_with_the_text_first() {
         let db = Database::in_memory().unwrap();
         let found = names(&db, "SNATCH");

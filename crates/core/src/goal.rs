@@ -9,9 +9,9 @@ use crate::rep_range::RepRange;
 pub enum Goal {
     /// The lifts done in competition, and their variations: snatches, cleans and jerks.
     Competition,
-    /// Moving heavy weights fast, such as snatch pulls and clean pulls.
+    /// Moving heavy weights fast, such as in snatch pulls, clean pulls and push presses.
     MaxPower,
-    /// Building strength, such as with squats, presses and deadlifts.
+    /// Building strength, such as with squats, bench presses and deadlifts.
     GeneralStrength,
     /// Building muscle.
     Bodybuilding,

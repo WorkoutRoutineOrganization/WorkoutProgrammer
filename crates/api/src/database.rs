@@ -7,10 +7,11 @@ use rusqlite::Connection;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
+    include_str!("../migrations/004_better_goals.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
