@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list and saved programs are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs and logged top sets are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -90,9 +90,20 @@ Each week can have its own top set reps. Without them, the week's settings choos
 A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
 
 ## Saved programs
-A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone.
+A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged top sets are kept.
 
 Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
+
+## Logging top sets
+In a saved program, each top set can be logged with its date, weight in kg, reps done and RPE. RPE can be in half steps. Logging the same top set again replaces its earlier log.
+
+Logs belong to the exercise as well as the program. "Logged top sets" on the page shows an exercise's history across all programs, so it can be followed over time. Renaming a program keeps its logs, and so does deleting it. A single log can be deleted from the history. Like programs, logs are shared by everyone using the same database.
+
+Known limits:
+
+- **RPE is an estimate.** In one study, summarised [here](https://frontiersin.org/articles/10.3389/fpsyg.2020.565416/full), people had about 2 more reps left than they thought when they called 1 left, and about 5 more when they called 5. Those were long sets, and guesses tend to be better with heavier loads. A 1RM worked out from one log will be rough, and hard sets will say more than easy ones.
+- **Exercises are matched by name.** "Back squat" and "Squat" have separate histories.
+- **Only completed reps can be logged**, so a failed single can't be. Backoff sets can't be logged yet.
 
 ## Layout
 - `crates/core`: the generator, with no web code
@@ -142,3 +153,21 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 `GET /api/programs` lists the `id`, `name` and `created_at` of every saved program, newest first. `GET /api/programs/{id}` returns one in full.
 
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
+
+`PUT /api/programs/{id}/top-sets` logs one of a saved program's top sets, or replaces its log. `week` counts from 1, and `performed_on` is the date where the user is.
+
+```json
+{
+  "week": 1,
+  "day": "monday",
+  "exercise": "Back squat",
+  "performed_on": "2026-12-21",
+  "weight_kg": 142.5,
+  "reps": 1,
+  "rpe": 8.5
+}
+```
+
+The response adds the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. `GET /api/programs/{id}/top-sets` lists a program's logs.
+
+`GET /api/top-sets?exercise=back squat` lists an exercise's logs from every program, newest first. `GET /api/top-sets/exercises` lists the names that have logs. `DELETE /api/top-sets/{id}` deletes one.
