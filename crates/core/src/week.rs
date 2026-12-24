@@ -1,9 +1,10 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::prilepin::{Intensity, Prescription, Volume, prescribe};
+use crate::rep_range::RepRange;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +47,8 @@ pub struct Workout {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlannedExercise {
     pub name: String,
+    /// The exercise's suggested reps per set, if it is a known exercise.
+    pub rep_range: Option<RepRange>,
     #[serde(flatten)]
     pub prescription: Prescription,
 }
@@ -74,10 +77,15 @@ impl fmt::Display for RequestError {
 impl std::error::Error for RequestError {}
 
 /// Builds the week's workouts. Exercises keep the order they were given in.
-pub fn generate_week(request: &WeekRequest) -> Result<Week, RequestError> {
+///
+/// `rep_ranges` holds the suggested reps for each known exercise, by its name as
+/// written in the request, without surrounding spaces.
+pub fn generate_week(
+    request: &WeekRequest,
+    rep_ranges: &HashMap<String, RepRange>,
+) -> Result<Week, RequestError> {
     validate(request)?;
 
-    let prescription = prescribe(request.intensity, request.volume);
     let training_days: BTreeSet<Day> = request
         .exercises
         .iter()
@@ -91,9 +99,14 @@ pub fn generate_week(request: &WeekRequest) -> Result<Week, RequestError> {
                 .exercises
                 .iter()
                 .filter(|exercise| exercise.days.contains(&day))
-                .map(|exercise| PlannedExercise {
-                    name: exercise.name.trim().to_owned(),
-                    prescription,
+                .map(|exercise| {
+                    let name = exercise.name.trim();
+                    let rep_range = rep_ranges.get(name).copied();
+                    PlannedExercise {
+                        name: name.to_owned(),
+                        rep_range,
+                        prescription: prescribe(request.intensity, request.volume, rep_range),
+                    }
                 })
                 .collect(),
         })
@@ -145,10 +158,13 @@ mod tests {
 
     #[test]
     fn groups_exercises_by_day_in_week_order() {
-        let week = generate_week(&request(&[
-            ("Squat", &[Day::Friday, Day::Monday]),
-            (" Snatch ", &[Day::Monday]),
-        ]))
+        let week = generate_week(
+            &request(&[
+                ("Squat", &[Day::Friday, Day::Monday]),
+                (" Snatch ", &[Day::Monday]),
+            ]),
+            &HashMap::new(),
+        )
         .unwrap();
 
         let summary: Vec<(Day, Vec<&str>)> = week
@@ -169,37 +185,49 @@ mod tests {
     }
 
     #[test]
-    fn applies_the_weeks_intensity_and_volume() {
-        let mut request = request(&[("Squat", &[Day::Monday])]);
+    fn applies_the_weeks_settings_and_each_rep_range() {
+        let mut request = request(&[(" Curl ", &[Day::Monday]), ("Mystery", &[Day::Monday])]);
         request.intensity = Intensity::Heavy;
         request.volume = Volume::Low;
+        let curl = RepRange::new(8, 20).unwrap();
+        let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
 
-        let week = generate_week(&request).unwrap();
+        let week = generate_week(&request, &rep_ranges).unwrap();
 
+        let exercises = &week.workouts[0].exercises;
+        assert_eq!(exercises[0].rep_range, Some(curl));
         assert_eq!(
-            week.workouts[0].exercises[0].prescription,
-            prescribe(Intensity::Heavy, Volume::Low)
+            exercises[0].prescription,
+            prescribe(Intensity::Heavy, Volume::Low, Some(curl))
+        );
+        assert_eq!(exercises[1].rep_range, None);
+        assert_eq!(
+            exercises[1].prescription,
+            prescribe(Intensity::Heavy, Volume::Low, None)
         );
     }
 
     #[test]
     fn rejects_incomplete_requests() {
-        assert_eq!(generate_week(&request(&[])), Err(RequestError::NoExercises));
         assert_eq!(
-            generate_week(&request(&[("  ", &[Day::Monday])])),
+            generate_week(&request(&[]), &HashMap::new()),
+            Err(RequestError::NoExercises)
+        );
+        assert_eq!(
+            generate_week(&request(&[("  ", &[Day::Monday])]), &HashMap::new()),
             Err(RequestError::BlankName)
         );
         assert_eq!(
-            generate_week(&request(&[("Squat", &[])])),
+            generate_week(&request(&[("Squat", &[])]), &HashMap::new()),
             Err(RequestError::NoDays {
                 exercise: "Squat".to_owned()
             })
         );
         assert_eq!(
-            generate_week(&request(&[
-                ("Squat", &[Day::Monday]),
-                ("squat", &[Day::Friday]),
-            ])),
+            generate_week(
+                &request(&[("Squat", &[Day::Monday]), ("squat", &[Day::Friday]),]),
+                &HashMap::new()
+            ),
             Err(RequestError::DuplicateExercise {
                 exercise: "squat".to_owned()
             })
