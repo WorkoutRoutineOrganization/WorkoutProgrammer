@@ -1,5 +1,7 @@
 CREATE TABLE programs (
-    id INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT never reuses the number of a deleted program, so a page that
+    -- is still open can't rename or delete a newer one by mistake.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     -- The name in lowercase, so that names differing only in case are the same.
     lookup_name TEXT NOT NULL UNIQUE,

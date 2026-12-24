@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -14,15 +14,46 @@ async fn send(app: Router, request: Request<Body>) -> (StatusCode, Value) {
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (status, body)
 }
 
-async fn post(app: Router, path: &str, body: Value) -> (StatusCode, Value) {
-    let request = Request::post(path)
+async fn send_json(app: Router, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     send(app, request).await
+}
+
+async fn post(app: Router, path: &str, body: Value) -> (StatusCode, Value) {
+    send_json(app, Method::POST, path, body).await
+}
+
+async fn rename(app: Router, path: &str, name: &str) -> (StatusCode, Value) {
+    send_json(app, Method::PATCH, path, json!({ "name": name })).await
+}
+
+async fn delete(app: Router, path: &str) -> (StatusCode, Value) {
+    send(app, Request::delete(path).body(Body::empty()).unwrap()).await
+}
+
+/// Saves a small program and returns the response.
+async fn save(app: Router, name: &str) -> Value {
+    let settings = json!({
+        "weeks": [{ "intensity": "max", "volume": "low" }],
+        "exercises": [{ "name": "Snatch", "days": ["monday"] }],
+    });
+    let new = json!({ "name": name, "settings": settings });
+    let (status, saved) = post(app, "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED);
+    saved
 }
 
 async fn get(app: Router, path: &str) -> (StatusCode, Value) {
@@ -281,4 +312,58 @@ async fn explains_that_a_program_does_not_exist() {
         assert_eq!(status, expected);
         assert!(body["error"].is_string());
     }
+}
+
+#[tokio::test]
+async fn renaming_a_program_changes_only_its_name() {
+    let app = new_app();
+    let mut saved = save(app.clone(), "Peak").await;
+    save(app.clone(), "Base").await;
+    let path = format!("/api/programs/{}", saved["id"]);
+
+    // A program can keep its name and change only the case.
+    for name in ["PEAK", "Peak 2027"] {
+        let (status, renamed) = rename(app.clone(), &path, name).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(renamed["name"], name);
+    }
+    for (name, expected) in [
+        ("base", StatusCode::CONFLICT),
+        (" ", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = rename(app.clone(), &path, name).await;
+        assert_eq!(status, expected);
+        assert!(body["error"].is_string());
+    }
+
+    let (_, opened) = get(app.clone(), &path).await;
+    saved["name"] = json!("Peak 2027");
+    assert_eq!(opened, saved);
+    // The old name is free again.
+    save(app, "Peak").await;
+}
+
+#[tokio::test]
+async fn a_deleted_program_is_gone_and_its_id_is_not_reused() {
+    let app = new_app();
+    let kept = save(app.clone(), "Base").await;
+    let deleted = save(app.clone(), "Peak").await;
+    let path = format!("/api/programs/{}", deleted["id"]);
+
+    let (status, _) = delete(app.clone(), &path).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let again = save(app.clone(), "Peak").await;
+    assert_ne!(again["id"], deleted["id"]);
+    for (status, body) in [
+        get(app.clone(), &path).await,
+        rename(app.clone(), &path, "Other").await,
+        delete(app.clone(), &path).await,
+    ] {
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body["error"].is_string());
+    }
+    let (_, list) = get(app, "/api/programs").await;
+    let ids: Vec<&Value> = list.as_array().unwrap().iter().map(|p| &p["id"]).collect();
+    assert_eq!(ids, [&again["id"], &kept["id"]]);
 }

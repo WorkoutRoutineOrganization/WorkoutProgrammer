@@ -16,7 +16,7 @@ use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
 pub use database::Database;
 pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
-pub use programs::{NewProgram, ProgramSummary, SaveError, SavedProgram};
+pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 
 const PAGE: &str = include_str!("../../../frontend/index.html");
 
@@ -26,7 +26,12 @@ pub fn app(database: Database) -> Router {
         .route("/api/program", post(create_program))
         .route("/api/exercises", get(search_exercises).post(add_exercise))
         .route("/api/programs", get(list_programs).post(save_program))
-        .route("/api/programs/{id}", get(open_program))
+        .route(
+            "/api/programs/{id}",
+            get(open_program)
+                .patch(rename_program)
+                .delete(delete_program),
+        )
         .with_state(database)
 }
 
@@ -73,10 +78,30 @@ async fn open_program(
 ) -> Result<Json<SavedProgram>, ApiError> {
     let Path(id) = id?;
     let saved = run_blocking(move || Ok(database.program(id)?)).await?;
-    saved.map(Json).ok_or_else(|| ApiError {
-        status: StatusCode::NOT_FOUND,
-        message: "There is no saved program with that number.".to_owned(),
-    })
+    saved.map(Json).ok_or_else(ApiError::no_program)
+}
+
+async fn rename_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    rename: Result<Json<Rename>, JsonRejection>,
+) -> Result<Json<ProgramSummary>, ApiError> {
+    let Path(id) = id?;
+    let Json(rename) = rename?;
+    let renamed = run_blocking(move || Ok(database.rename_program(id, &rename)?)).await?;
+    renamed.map(Json).ok_or_else(ApiError::no_program)
+}
+
+async fn delete_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_program(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::no_program())
+    }
 }
 
 #[derive(Deserialize)]
@@ -124,6 +149,13 @@ struct ErrorBody {
 }
 
 impl ApiError {
+    fn no_program() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: "That program doesn't exist. It may have been deleted.".to_owned(),
+        }
+    }
+
     /// An error whose details are in the server's output, not the response.
     fn internal() -> Self {
         Self {

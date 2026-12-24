@@ -64,6 +64,11 @@
   <label>Program name <input type="text" id="save-name" maxlength="100" required></label>
   <button id="save">Save program</button>
 </form>
+<form id="manage-form" class="inline" hidden>
+  <label>Program name <input type="text" id="new-program-name" maxlength="100" required></label>
+  <button id="rename">Rename</button>
+  <button type="button" id="delete">Delete</button>
+</form>
 <p id="save-error" class="error" role="alert"></p>
 <p id="save-status" role="status"></p>
 <section id="program" aria-live="polite"></section>
@@ -208,11 +213,15 @@
   // The settings of the program on the page when it isn't saved. The form may
   // have changed since the program was created, so saving uses these.
   let unsavedSettings = null;
+  // The id of the program on the page when it is saved.
+  let openId = null;
 
   function clearProgram() {
     unsavedSettings = null;
+    openId = null;
     for (const id of ["error", "open-error", "save-error", "save-status"]) $(id).textContent = "";
     $("save-form").hidden = true;
+    $("manage-form").hidden = true;
     $("program-name").hidden = true;
     $("program").replaceChildren();
   }
@@ -226,12 +235,19 @@
 
   function showSaved(saved) {
     clearProgram();
-    $("program-name").textContent = saved.name;
+    openId = saved.id;
+    showName(saved.name);
     $("program-name").hidden = false;
+    $("manage-form").hidden = false;
     showWeeks(saved.program);
   }
 
-  // Lists the saved programs, newest first.
+  function showName(name) {
+    $("program-name").textContent = name;
+    $("new-program-name").value = name;
+  }
+
+  // Lists the saved programs, newest first, and selects the open one.
   async function listSaved() {
     try {
       const response = await fetch("/api/programs");
@@ -246,6 +262,7 @@
         option.value = saved.id;
         return option;
       }));
+      if (openId !== null) $("saved").value = openId;
       $("open-form").hidden = body.length === 0;
     } catch {
       $("open-error").textContent = SERVER_LOST;
@@ -288,9 +305,13 @@
     return [element("h3", capitalize(workout.day)), table];
   }
 
-  async function postJson(path, body) {
+  function postJson(path, body) {
+    return sendJson("POST", path, body);
+  }
+
+  async function sendJson(method, path, body) {
     const response = await fetch(path, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -385,6 +406,52 @@
     } finally {
       $("save").disabled = false;
     }
+  });
+
+  // Runs a change to the open program with its buttons off, and shows any error.
+  // The change gets the program's id and returns the response's error, if any.
+  async function changeOpenProgram(change) {
+    const id = openId;
+    $("save-error").textContent = "";
+    $("save-status").textContent = "";
+    $("rename").disabled = $("delete").disabled = true;
+    let error;
+    try {
+      error = await change(id);
+    } catch {
+      error = SERVER_LOST;
+    } finally {
+      $("rename").disabled = $("delete").disabled = false;
+    }
+    if (error) $("save-error").textContent = error;
+    else await listSaved();
+  }
+
+  $("manage-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    changeOpenProgram(async (id) => {
+      const name = $("new-program-name").value;
+      const { ok, body } = await sendJson("PATCH", `/api/programs/${id}`, { name });
+      if (!ok) return body.error;
+      // Another program may have been created or opened in the meantime.
+      if (id === openId) {
+        showName(body.name);
+        $("save-status").textContent = "Renamed.";
+      }
+    });
+  });
+
+  $("delete").addEventListener("click", () => {
+    const name = $("program-name").textContent;
+    if (!confirm(`Delete ${name}? This can't be undone.`)) return;
+    changeOpenProgram(async (id) => {
+      const response = await fetch(`/api/programs/${id}`, { method: "DELETE" });
+      if (!response.ok) return (await response.json()).error;
+      if (id === openId) {
+        clearProgram();
+        $("save-status").textContent = `Deleted ${name}.`;
+      }
+    });
   });
 
   $("form").addEventListener("submit", async (event) => {

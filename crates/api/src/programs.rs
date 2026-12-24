@@ -17,6 +17,12 @@ pub struct NewProgram {
     pub settings: ProgramRequest,
 }
 
+/// A new name for a saved program.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Rename {
+    pub name: String,
+}
+
 /// A saved program without its contents, for lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProgramSummary {
@@ -75,14 +81,7 @@ impl Database {
         new: &NewProgram,
         program: &Program,
     ) -> Result<SavedProgram, SaveError> {
-        let name = clean_name(&new.name);
-        if name.is_empty() {
-            return Err(SaveError::BlankName);
-        }
-        if name.chars().count() > MAX_NAME_LENGTH {
-            return Err(SaveError::LongName);
-        }
-
+        let name = valid_name(&new.name)?;
         let saved = self.connection().query_row(
             "INSERT INTO programs (name, lookup_name, settings, program)
              VALUES (?1, ?2, ?3, ?4)
@@ -95,12 +94,34 @@ impl Database {
             ],
             read_program,
         );
-        match saved {
-            Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-                Err(SaveError::AlreadyExists { name })
-            }
-            saved => Ok(saved?),
-        }
+        saved.map_err(|error| name_taken(error, name))
+    }
+
+    /// Renames a saved program, if there is one with this id.
+    pub fn rename_program(
+        &self,
+        id: i64,
+        rename: &Rename,
+    ) -> Result<Option<ProgramSummary>, SaveError> {
+        let name = valid_name(&rename.name)?;
+        let renamed = self
+            .connection()
+            .query_row(
+                "UPDATE programs SET name = ?2, lookup_name = ?3 WHERE id = ?1
+                 RETURNING id, name, created_at",
+                params![id, name, lookup_name(&name)],
+                read_summary,
+            )
+            .optional();
+        renamed.map_err(|error| name_taken(error, name))
+    }
+
+    /// Deletes a saved program for good. Returns whether there was one with this id.
+    pub fn delete_program(&self, id: i64) -> rusqlite::Result<bool> {
+        let deleted = self
+            .connection()
+            .execute("DELETE FROM programs WHERE id = ?1", [id])?;
+        Ok(deleted > 0)
     }
 
     /// Lists every saved program, newest first.
@@ -119,6 +140,26 @@ impl Database {
             )?
             .query_row([id], read_program)
             .optional()
+    }
+}
+
+fn valid_name(name: &str) -> Result<String, SaveError> {
+    let name = clean_name(name);
+    if name.is_empty() {
+        return Err(SaveError::BlankName);
+    }
+    if name.chars().count() > MAX_NAME_LENGTH {
+        return Err(SaveError::LongName);
+    }
+    Ok(name)
+}
+
+/// Explains an error from writing a program whose name may already be in use.
+fn name_taken(error: rusqlite::Error, name: String) -> SaveError {
+    if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) {
+        SaveError::AlreadyExists { name }
+    } else {
+        error.into()
     }
 }
 
