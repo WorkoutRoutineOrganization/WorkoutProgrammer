@@ -52,8 +52,8 @@ impl Polynomial {
 struct IntensitySetting {
     /// The percentage of the 1RM for a number of reps per set.
     ///
-    /// Only used up to `max_optimal_reps`. Past about 10 reps every curve but
-    /// Max falls faster and faster, and Moderate and Light are below zero at 20.
+    /// Every curve but Max is fitted to a chart that covers 1 to 10 reps, and
+    /// falls too fast past that: Moderate and Light are below zero at 20.
     percent_for_reps: Polynomial,
     min_optimal_reps: u8,
     max_optimal_reps: u8,
@@ -101,10 +101,11 @@ const MODERATE: IntensitySetting = IntensitySetting {
     max_total_reps: 24,
 };
 
-/// The curve is nearly the same as [`MODERATE_PLUS`], which makes this level
-/// heavier than [`MODERATE`]. That may be a copying mistake in the original.
+/// The original curve was fitted to the chart's 80% row, like
+/// [`MODERATE_PLUS`], which made this level heavier than [`MODERATE`]. This one
+/// is fitted to the 72.5% row, the only one between Moderate and Light.
 const LIGHT_PLUS: IntensitySetting = IntensitySetting {
-    percent_for_reps: Polynomial(&[82.753, -3.2897, 0.2095, -0.012]),
+    percent_for_reps: Polynomial(&[75.1507, -3.1028, 0.2278, -0.0136]),
     min_optimal_reps: 3,
     max_optimal_reps: 6,
     min_total_reps: 18,
@@ -243,21 +244,48 @@ mod tests {
     }
 
     #[test]
-    fn curves_match_the_original_ones() {
-        // Worked out separately from the original coefficients, at 1 and 6 reps.
-        let expected = [
-            (Intensity::Max, 97.55, 86.17),
-            (Intensity::HeavyPlus, 94.40, 79.80),
-            (Intensity::Heavy, 89.50, 76.00),
-            (Intensity::ModeratePlus, 79.66, 67.88),
-            (Intensity::Moderate, 74.74, 63.80),
-            (Intensity::LightPlus, 79.66, 67.96),
-            (Intensity::Light, 69.82, 59.71),
+    fn curves_follow_the_chart_they_were_fitted_to() {
+        let reps = [1, 2, 3, 4, 5, 6, 8, 10];
+        let chart = [
+            (
+                Intensity::HeavyPlus,
+                [95.0, 90.3, 88.0, 85.5, 83.3, 80.0, 73.6, 69.0],
+            ),
+            (
+                Intensity::Heavy,
+                [90.0, 85.7, 83.5, 81.0, 79.1, 76.3, 70.2, 65.5],
+            ),
+            (
+                Intensity::ModeratePlus,
+                [80.0, 76.3, 74.5, 72.0, 70.7, 67.7, 63.2, 58.5],
+            ),
+            (
+                Intensity::Moderate,
+                [75.0, 71.6, 70.0, 67.5, 66.5, 63.3, 59.7, 55.0],
+            ),
+            (
+                Intensity::LightPlus,
+                [72.5, 69.2, 67.8, 65.3, 64.4, 61.2, 58.0, 53.3],
+            ),
+            (
+                Intensity::Light,
+                [70.0, 66.9, 65.5, 63.0, 62.3, 59.0, 56.2, 51.5],
+            ),
         ];
-        for (intensity, one_rep, six_reps) in expected {
-            let curve = &intensity.setting().percent_for_reps;
-            assert!((curve.at(1.0) - one_rep).abs() < 0.01, "{intensity:?}");
-            assert!((curve.at(6.0) - six_reps).abs() < 0.01, "{intensity:?}");
+        for (intensity, percents) in chart {
+            for (reps, percent) in reps.into_iter().zip(percents) {
+                let curve = intensity.setting().percent_for_reps.at(f64::from(reps));
+                assert!((curve - percent).abs() < 1.0, "{intensity:?} at {reps}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_level_is_lighter_than_the_one_before() {
+        for reps in 1..=10 {
+            let percents =
+                Intensity::ALL.map(|level| level.setting().percent_for_reps.at(f64::from(reps)));
+            assert!(percents.is_sorted_by(|a, b| a > b), "{reps}: {percents:?}");
         }
     }
 
@@ -272,7 +300,7 @@ mod tests {
                 [(4, 3, 74), (6, 3, 74), (6, 4, 72)],
             ),
             (Intensity::Moderate, [(4, 3, 70), (6, 3, 70), (6, 4, 68)]),
-            (Intensity::LightPlus, [(6, 3, 74), (6, 4, 72), (6, 5, 70)]),
+            (Intensity::LightPlus, [(6, 3, 68), (6, 4, 66), (6, 5, 64)]),
             (Intensity::Light, [(6, 3, 65), (6, 4, 63), (6, 5, 61)]),
         ];
         for (intensity, expected) in expected {

@@ -28,15 +28,14 @@ Each intensity has a range of reps per set, a range of total reps, and a curve t
 | Heavy | 2–4 | 10–20 | 5 × 2 at 86% | 5 × 3 at 84% | 5 × 4 at 81% |
 | Moderate+ | 3–6 | 12–24 | 4 × 3 at 74% | 6 × 3 at 74% | 6 × 4 at 72% |
 | Moderate | 3–6 | 12–24 | 4 × 3 at 70% | 6 × 3 at 70% | 6 × 4 at 68% |
-| Light+ | 3–6 | 18–30 | 6 × 3 at 74% | 6 × 4 at 72% | 6 × 5 at 70% |
+| Light+ | 3–6 | 18–30 | 6 × 3 at 68% | 6 × 4 at 66% | 6 × 5 at 64% |
 | Light | 3–6 | 18–30 | 6 × 3 at 65% | 6 × 4 at 63% | 6 × 5 at 61% |
 
 The ranges and curves are the project owner's. How the total is split is this project's choice: sets are as short as the range allows, and get longer when that would take more than 6 sets. The total can be a few reps off when it doesn't divide evenly, but never goes over the maximum.
 
 Known limits:
 
-- **The curves are only used up to 6 reps per set.** Past about 10 reps all of them except Max drop too fast. At 20 reps, Light and Moderate are below zero.
-- **Light+ is heavier than Moderate.** Its curve is nearly the same as the one for Moderate+.
+- **The curves are only used up to 6 reps per set**, the most any intensity allows. All of them except Max are fitted to a chart that covers 1 to 10 reps, and drop too fast past that. At 20 reps, Light and Moderate are below zero.
 - **Totals are for one exercise in one workout.** Nothing limits the total work across a workout or week.
 
 ## Suggested reps
