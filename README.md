@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list is kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list and saved programs are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -52,9 +52,14 @@ They combine with Prilepin's table like this:
 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
+## Saved programs
+A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name, and a saved program can't be changed or deleted yet.
+
+Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
+
 ## Layout
 - `crates/core`: the generator, with no web code
-- `crates/api`: the HTTP API and the exercise database, which also serves the page
+- `crates/api`: the HTTP API and the database, which also serves the page
 - `crates/api/migrations`: the database tables and the starting exercise list
 - `frontend`: the web page
 
@@ -82,3 +87,19 @@ The response has the same `weeks` in the same order, each with its `workouts`. E
 ```json
 { "name": "Zottman curl", "goal": "bodybuilding", "min_reps": 10, "max_reps": 15 }
 ```
+
+`POST /api/programs` saves a program. `settings` is the same as the body of `POST /api/program`.
+
+```json
+{
+  "name": "Spring block",
+  "settings": {
+    "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+    "exercises": [{ "name": "Snatch", "days": ["monday"] }]
+  }
+}
+```
+
+The response has the program's `id`, `name`, `created_at` time in UTC, `settings`, and the generated `program`.
+
+`GET /api/programs` lists the `id`, `name` and `created_at` of every saved program, newest first. `GET /api/programs/{id}` returns one in full.

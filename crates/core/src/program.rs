@@ -22,7 +22,7 @@ pub enum Day {
 pub const MAX_WEEKS: usize = 52;
 
 /// The weeks to plan, in order, and the exercises to do in each of them.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgramRequest {
     pub weeks: Vec<WeekSettings>,
     pub exercises: Vec<ExercisePlan>,
@@ -36,7 +36,7 @@ pub struct WeekSettings {
 }
 
 /// An exercise and the days to do it on.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExercisePlan {
     pub name: String,
     pub days: BTreeSet<Day>,

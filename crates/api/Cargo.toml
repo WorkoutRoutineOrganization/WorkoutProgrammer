@@ -8,10 +8,10 @@ license.workspace = true
 axum = "0.8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde.workspace = true
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 workout-core = { path = "../core" }
 
 [dev-dependencies]
 http-body-util = "0.1"
-serde_json = "1"
 tower = { version = "0.5", features = ["util"] }

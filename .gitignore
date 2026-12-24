@@ -23,6 +23,6 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# The exercise database, created on first run
+# The database, created on first run
 *.db
 *.db-journal

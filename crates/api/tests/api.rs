@@ -4,10 +4,10 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use workout_api::ExerciseDb;
+use workout_api::Database;
 
 fn new_app() -> Router {
-    workout_api::app(ExerciseDb::in_memory().unwrap())
+    workout_api::app(Database::in_memory().unwrap())
 }
 
 async fn send(app: Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -23,6 +23,10 @@ async fn post(app: Router, path: &str, body: Value) -> (StatusCode, Value) {
         .body(Body::from(body.to_string()))
         .unwrap();
     send(app, request).await
+}
+
+async fn get(app: Router, path: &str) -> (StatusCode, Value) {
+    send(app, Request::get(path).body(Body::empty()).unwrap()).await
 }
 
 async fn post_program(body: Value) -> (StatusCode, Value) {
@@ -112,10 +116,7 @@ async fn an_added_exercise_can_be_found_and_used() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body, zottman);
 
-    let request = Request::get("/api/exercises?search=curl%20zott")
-        .body(Body::empty())
-        .unwrap();
-    let (status, body) = send(app.clone(), request).await;
+    let (status, body) = get(app.clone(), "/api/exercises?search=curl%20zott").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!([zottman]));
 
@@ -163,6 +164,121 @@ async fn explains_why_an_exercise_was_not_added() {
     for (exercise, expected) in cases {
         let (status, body) = post(new_app(), "/api/exercises", exercise).await;
         assert_eq!(status, expected, "{body}");
+        assert!(body["error"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn a_saved_program_can_be_listed_and_opened() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [
+            { "intensity": "heavy", "volume": "medium" },
+            { "intensity": "light", "volume": "low" },
+        ],
+        "exercises": [{ "name": "Snatch", "days": ["monday", "friday"] }],
+    });
+    let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;
+
+    let (status, saved) = post(
+        app.clone(),
+        "/api/programs",
+        json!({ "name": " Spring  block ", "settings": settings }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(saved["name"], "Spring block");
+    assert_eq!(saved["settings"], settings);
+    assert_eq!(saved["program"], program);
+
+    let (status, list) = get(app.clone(), "/api/programs").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        list,
+        json!([{
+            "id": saved["id"],
+            "name": "Spring block",
+            "created_at": saved["created_at"],
+        }])
+    );
+
+    let (status, opened) = get(app, &format!("/api/programs/{}", saved["id"])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(opened, saved);
+}
+
+#[tokio::test]
+async fn a_saved_program_keeps_its_sets_and_reps() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [{ "intensity": "light", "volume": "high" }],
+        "exercises": [{ "name": "Zottman curl", "days": ["monday"] }],
+    });
+    let (_, saved) = post(
+        app.clone(),
+        "/api/programs",
+        json!({ "name": "Arms", "settings": settings }),
+    )
+    .await;
+
+    // The same settings give different work once the exercise is in the list.
+    post(
+        app.clone(),
+        "/api/exercises",
+        json!({ "name": "Zottman curl", "goal": "bodybuilding" }),
+    )
+    .await;
+    let (_, program) = post(app.clone(), "/api/program", settings).await;
+    assert_ne!(program, saved["program"]);
+
+    let (_, opened) = get(app, &format!("/api/programs/{}", saved["id"])).await;
+    assert_eq!(opened, saved);
+}
+
+#[tokio::test]
+async fn explains_why_a_program_was_not_saved() {
+    let app = new_app();
+    let new = |name: &str, days: Value| {
+        json!({
+            "name": name,
+            "settings": {
+                "weeks": [{ "intensity": "max", "volume": "low" }],
+                "exercises": [{ "name": "Snatch", "days": days }],
+            },
+        })
+    };
+    let (status, _) = post(app.clone(), "/api/programs", new("Peak", json!(["monday"]))).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let cases = [
+        (new("PEAK", json!(["monday"])), StatusCode::CONFLICT),
+        (
+            new(" ", json!(["monday"])),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            new(&"a".repeat(101), json!(["monday"])),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (new("No days", json!([])), StatusCode::UNPROCESSABLE_ENTITY),
+    ];
+    for (program, expected) in cases {
+        let (status, body) = post(app.clone(), "/api/programs", program).await;
+        assert_eq!(status, expected, "{body}");
+        assert!(body["error"].is_string());
+    }
+    let (_, list) = get(app, "/api/programs").await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn explains_that_a_program_does_not_exist() {
+    for (path, expected) in [
+        ("/api/programs/7", StatusCode::NOT_FOUND),
+        ("/api/programs/seven", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, body) = get(new_app(), path).await;
+        assert_eq!(status, expected);
         assert!(body["error"].is_string());
     }
 }
