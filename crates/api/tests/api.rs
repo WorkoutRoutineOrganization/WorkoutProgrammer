@@ -86,6 +86,7 @@ async fn returns_each_week_in_order() {
                     "rep_range": { "min": 1, "max": 3 },
                     "sets": sets,
                     "reps": reps,
+                    "flexible_reps": null,
                     "percent_of_one_rep_max": percent,
                 }],
             }],
@@ -96,8 +97,8 @@ async fn returns_each_week_in_order() {
         body,
         json!({
             "weeks": [
-                week("heavy", "medium", 5, 3, 85),
-                week("light", "low", 6, 3, 60),
+                week("heavy", "medium", 5, 3, 84),
+                week("light", "low", 6, 3, 65),
             ],
         })
     );
@@ -166,7 +167,8 @@ async fn an_added_exercise_can_be_found_and_used() {
             "name": "zottman CURL",
             "rep_range": { "min": 10, "max": 20 },
             "sets": 2,
-            "reps": 10,
+            "reps": null,
+            "flexible_reps": { "min": 10, "max": 20 },
             "percent_of_one_rep_max": null,
         })
     );
@@ -188,6 +190,10 @@ async fn explains_why_an_exercise_was_not_added() {
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
+            json!({ "name": "Long squat", "goal": "strength", "max_reps": 13 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
             json!({ "name": "Curl", "goal": "beach" }),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
@@ -205,9 +211,12 @@ async fn a_saved_program_can_be_listed_and_opened() {
     let settings = json!({
         "weeks": [
             { "intensity": "heavy", "volume": "medium" },
-            { "intensity": "light", "volume": "low" },
+            { "intensity": "light_plus", "volume": "low" },
         ],
-        "exercises": [{ "name": "Snatch", "days": ["monday", "friday"] }],
+        "exercises": [
+            { "name": "Snatch", "days": ["monday", "friday"] },
+            { "name": "Back squat", "days": ["friday"], "reps": 8 },
+        ],
     });
     let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;
 

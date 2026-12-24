@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::intensity::MAX_CHOSEN_REPS;
 use crate::rep_range::RepRange;
 
 /// What an exercise is for, which sets its suggested reps.
@@ -39,7 +40,7 @@ impl Goal {
         let (min, max) = match self {
             Self::OlympicLift => (1, 3),
             Self::Pull => (1, 5),
-            Self::Strength => (1, 12),
+            Self::Strength => (1, MAX_CHOSEN_REPS),
             Self::Bodybuilding => (8, 20),
         };
         RepRange::new(min, max).expect("the ranges above are valid")

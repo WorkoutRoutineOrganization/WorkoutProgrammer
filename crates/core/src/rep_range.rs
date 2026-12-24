@@ -35,6 +35,24 @@ impl RepRange {
         }
     }
 
+    /// From one rep to `max`, which must be at least one.
+    pub(crate) const fn up_to(max: u8) -> Self {
+        Self { min: 1, max }
+    }
+
+    /// The part of the range that is for building muscle, if it goes up to at
+    /// least 10 reps.
+    pub(crate) fn long_sets(self) -> Option<Self> {
+        (self.max >= 10).then(|| Self {
+            min: self.min.max(8),
+            max: self.max,
+        })
+    }
+
+    pub fn contains(self, reps: u8) -> bool {
+        (self.min..=self.max).contains(&reps)
+    }
+
     pub fn min(self) -> u8 {
         self.min
     }

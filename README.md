@@ -1,7 +1,7 @@
 # WorkoutProgrammer
 A rewrite of the workoutroutinegenerator as an application
 
-It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, and the days for each exercise. Every week has the same exercises on the same days. Sets, reps and percentages follow Prilepin's table, within the suggested reps for each exercise.
+It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, and the days for each exercise. Every week has the same exercises on the same days. Sets, reps and percentages follow from these, within the suggested reps for each exercise.
 
 ## Run it
 With [Rust](https://rustup.rs) installed:
@@ -19,18 +19,25 @@ Run the tests with `cargo test --workspace`.
 ## How a week is chosen
 Each week depends only on its own settings, so two weeks with the same intensity and volume are identical. A program can have up to 52 weeks.
 
-Intensity picks the row of [Prilepin's table](https://torokhtiy.com/blogs/guides/prilepins-chart), and volume picks the minimum, optimal or maximum total reps in that row. An exercise whose suggested reps allow it gets this work on each of its days:
+Each intensity has a range of reps per set, a range of total reps, and a curve that gives the percentage for a number of reps per set. Volume picks the minimum, middle or maximum total reps. An exercise whose suggested reps allow it gets this work on each of its days:
 
-| Intensity | % of 1RM | Low volume | Medium volume | High volume |
-|---|---|---|---|---|
-| Light | 60 | 6 × 3 | 6 × 4 | 6 × 5 |
-| Moderate | 75 | 4 × 3 | 6 × 3 | 6 × 4 |
-| Heavy | 85 | 5 × 2 | 5 × 3 | 10 × 2 |
-| Max | 90 | 4 × 1 | 7 × 1 | 5 × 2 |
+| Intensity | Reps per set | Total reps | Low volume | Medium volume | High volume |
+|---|---|---|---|---|---|
+| Max | 1 | 4–10 | 4 × 1 at 98% | 7 × 1 at 98% | 10 × 1 at 98% |
+| Heavy+ | 1–2 | 4–10 | 4 × 1 at 94% | 4 × 2 at 91% | 5 × 2 at 91% |
+| Heavy | 2–4 | 10–20 | 5 × 2 at 86% | 5 × 3 at 84% | 5 × 4 at 81% |
+| Moderate+ | 3–6 | 12–24 | 4 × 3 at 74% | 6 × 3 at 74% | 6 × 4 at 72% |
+| Moderate | 3–6 | 12–24 | 4 × 3 at 70% | 6 × 3 at 70% | 6 × 4 at 68% |
+| Light+ | 3–6 | 18–30 | 6 × 3 at 68% | 6 × 4 at 66% | 6 × 5 at 64% |
+| Light | 3–6 | 18–30 | 6 × 3 at 65% | 6 × 4 at 63% | 6 × 5 at 61% |
 
-The table sets the total reps and the allowed reps per set. How they are split into sets is this project's choice.
+The ranges and curves are the project owner's. How the total is split is this project's choice: sets are as short as the range allows, and get longer when that would take more than 6 sets. The total can be a few reps off when it doesn't divide evenly, but never goes over the maximum.
 
-The table comes from training records of the snatch and the clean and jerk, so using it for other exercises is [an extrapolation](https://catalystathletics.com/article/2229/Prilepins-Table-for-Olympic-Weightlifting/). It also covers one exercise in one workout, and doesn't limit the total work across a workout or week.
+Known limits:
+
+- **The curves are only used up to 12 reps per set.** All of them except Max are fitted to a chart that covers 1 to 10 reps, and drop too fast past that. At 20 reps, Light and Moderate are below zero.
+- **Not every pairing makes sense.** Max with high volume, for example, isn't meant to be planned. The page still offers every pairing for now.
+- **Totals are for one exercise in one workout.** Nothing limits the total work across a workout or week.
 
 ## Suggested reps
 Each exercise in the list has a goal, which sets its suggested reps per set unless the exercise has its own:
@@ -42,13 +49,21 @@ Each exercise in the list has a goal, which sets its suggested reps per set unle
 | Strength | 1–12 | Squats, presses, deadlift |
 | Bodybuilding | 8–20 | Curl, leg press, lateral raise |
 
-The ranges are coaching defaults, not limits set by research. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
+The ranges are coaching defaults, not limits set by research. Strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
 
-They combine with Prilepin's table like this:
+They combine with the intensity like this:
 
-- **The table fits:** the table sets the percentage and total reps, and the suggested reps limit each set. A light, high-volume week is 6 × 5 in the table, so a snatch gets 10 × 3. No exercise gets more than 10 sets.
-- **The table doesn't fit:** when the lowest suggested reps are more than the table allows per set, as for all bodybuilding exercises, intensity picks the reps and volume picks the sets. Reps go from the top of the range in a light week to the bottom in a max week, with 2, 3 or 4 sets. There is no percentage. Pick a weight that leaves 1–3 reps in reserve.
-- **The exercise isn't in the list:** the table is used as it is.
+- **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so a snatch gets 10 × 3 at 65%. No exercise gets more than 10 sets.
+- **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, volume picks 2, 3 or 4 sets, and there is no exact rep count or percentage. Any reps in the suggested range will do, with a weight that leaves 1–3 in reserve.
+- **The exercise allows 10 or more reps, in a high-volume week at Moderate+ or lighter:** squats, presses and deadlifts get 4 sets of 8–12 the same way, because high volume at these intensities is for building muscle.
+- **The exercise needs fewer reps than the intensity asks for:** it gets the top of its own range, at the percentage for those reps.
+- **The exercise isn't in the list:** only the intensity limits the reps.
+
+### Choosing the reps yourself
+An exercise can have chosen reps, to get an exact count and a percentage in any week. They must be within its suggested reps and at most 12. Volume still sets the total reps, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
+
+- **Max weeks stay at singles.** That curve is close to the most a person can lift for each number of reps, which can't be repeated for several sets.
+- **Long sets come out light.** At 12 reps, every other intensity except Heavy+ is below 60%. Loads above 60% [build more strength](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/).
 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
@@ -76,9 +91,9 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 }
 ```
 
-Intensity is `light`, `moderate`, `heavy` or `max`. Volume is `low`, `medium` or `high`. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `percent_of_one_rep_max` is `null` when the table doesn't fit.
+The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 

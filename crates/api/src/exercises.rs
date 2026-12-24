@@ -6,7 +6,7 @@ use std::fmt;
 
 use rusqlite::{ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use workout_core::{Goal, InvalidRepRange, RepRange};
+use workout_core::{Goal, InvalidRepRange, MAX_CHOSEN_REPS, RepRange};
 
 use crate::database::{Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name};
 
@@ -34,6 +34,7 @@ pub enum AddError {
     BlankName,
     LongName,
     InvalidRepRange(InvalidRepRange),
+    TooManyStrengthReps,
     AlreadyExists { name: String },
     Database(rusqlite::Error),
 }
@@ -44,6 +45,10 @@ impl fmt::Display for AddError {
             Self::BlankName => write!(f, "The exercise needs a name."),
             Self::LongName => write!(f, "The name can have at most {MAX_NAME_LENGTH} characters."),
             Self::InvalidRepRange(error) => error.fmt(f),
+            Self::TooManyStrengthReps => write!(
+                f,
+                "Strength exercises can have at most {MAX_CHOSEN_REPS} reps."
+            ),
             Self::AlreadyExists { name } => write!(f, "{name} is already in the list."),
             Self::Database(error) => error.fmt(f),
         }
@@ -140,6 +145,9 @@ impl Database {
             new.max_reps.unwrap_or(usual.max()),
         )
         .map_err(AddError::InvalidRepRange)?;
+        if new.goal == Goal::Strength && rep_range.max() > MAX_CHOSEN_REPS {
+            return Err(AddError::TooManyStrengthReps);
+        }
 
         let inserted = self.connection().execute(
             "INSERT INTO exercises (name, lookup_name, goal, min_reps, max_reps)
