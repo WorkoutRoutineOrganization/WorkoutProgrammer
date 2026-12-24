@@ -5,6 +5,7 @@ mod goal;
 mod intensity;
 mod program;
 mod rep_range;
+mod top_set;
 
 pub use goal::Goal;
 pub use intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
@@ -13,3 +14,4 @@ pub use program::{
     WeekSettings, Workout, generate_program,
 };
 pub use rep_range::{InvalidRepRange, MAX_REPS, RepRange};
+pub use top_set::{MAX_TOP_SET_REPS, TopSet};

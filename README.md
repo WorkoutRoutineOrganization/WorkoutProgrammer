@@ -67,6 +67,30 @@ An exercise can have chosen reps, to get an exact count and a percentage in any 
 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
+## Top sets and backoff sets
+An exercise can start with a top set, which is one heavy set of 1 to 5 reps. The rest of its sets are then backoff sets.
+
+Each week can have its own top set reps. Without them, the week's settings choose:
+
+| Week | Top set | Guide weight |
+|---|---|---|
+| Heavy or Heavy+, at any volume | 1 rep | 93% |
+| Moderate+ or lighter, high volume | 5 reps | 84% |
+| Moderate+ or lighter, low or medium volume | 3 reps | 88% |
+| Max | None, because every set is already a heavy single | |
+
+- **Every top set aims for RPE 8**, which means two reps left. The weight should be adjusted on the day to match that. The percentage is only a guide, and is the Max curve's value for two more reps than the set has.
+- **The top set replaces one of the week's sets.** A heavy, medium-volume week of 5 × 3 at 84% becomes 1 × 1 at about 93%, then 4 × 3 at 84%. There is always at least one backoff set.
+- **Backoff sets keep the week's reps and percentage**, but weigh at most 95% of the top set. With the automatic reps, this normally only changes Heavy+ weeks.
+- **Top sets stay within the exercise's suggested reps.** A snatch gets at most 3. Bodybuilding exercises start at 8, so they can't have a top set.
+
+A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, the 5% drop and replacing exactly one set are this project's choices.
+
+Known limits:
+
+- **A top set is hard in any week.** A light week is no longer easy for an exercise that has one.
+- **The guide weights assume reps slow down before they fail.** Snatches and cleans often fail on technique first, so reps left are harder to judge.
+
 ## Saved programs
 A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone.
 
@@ -91,9 +115,9 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 }
 ```
 
-Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. A week can have the `top_set_reps` for those exercises, from 1 to 5. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
+The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe` and `percent_of_one_rep_max`, or is `null`. The exercise's own `sets` are the backoff sets, and don't include the top set. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
