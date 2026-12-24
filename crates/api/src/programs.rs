@@ -116,7 +116,7 @@ impl Database {
         renamed.map_err(|error| name_taken(error, name))
     }
 
-    /// Deletes a saved program for good. Returns whether there was one with this id.
+    /// Deletes a saved program for good, but keeps its logged top sets. Returns whether there was one with this id.
     pub fn delete_program(&self, id: i64) -> rusqlite::Result<bool> {
         let deleted = self
             .connection()
