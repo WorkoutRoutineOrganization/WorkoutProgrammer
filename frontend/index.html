@@ -25,6 +25,9 @@
   .name { display: flex; gap: .5rem; }
   .days { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .5rem; }
   .days label { padding: .25rem 0; }
+  .inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+  .inline label { flex: 1 1 12rem; min-width: 0; }
+  [hidden] { display: none !important; }
   .create { margin-top: 1.5rem; }
   #program details { border-top: 1px solid var(--line); padding: .75rem 0; }
   #program summary { font-weight: 600; }
@@ -41,6 +44,11 @@
 </head>
 <body>
 <h1>Plan your training</h1>
+<form id="open-form" class="inline" hidden>
+  <label>Saved programs <select id="saved"></select></label>
+  <button>Open</button>
+</form>
+<p id="open-error" class="error" role="alert"></p>
 <form id="form">
   <h2>Weeks</h2>
   <ol id="weeks"></ol>
@@ -51,6 +59,18 @@
   <div class="create"><button type="submit">Create program</button></div>
 </form>
 <p id="error" class="error" role="alert"></p>
+<h2 id="program-name" hidden></h2>
+<form id="save-form" class="inline" hidden>
+  <label>Program name <input type="text" id="save-name" maxlength="100" required></label>
+  <button id="save">Save program</button>
+</form>
+<form id="manage-form" class="inline" hidden>
+  <label>Program name <input type="text" id="new-program-name" maxlength="100" required></label>
+  <button id="rename">Rename</button>
+  <button type="button" id="delete">Delete</button>
+</form>
+<p id="save-error" class="error" role="alert"></p>
+<p id="save-status" role="status"></p>
 <section id="program" aria-live="polite"></section>
 
 <details id="new-details">
@@ -131,14 +151,21 @@
     $("add-week").disabled = rows.length === MAX_WEEKS;
   }
 
-  // Adds a week with the same settings as the one before it.
-  function addWeek() {
+  function readWeek(row) {
+    return {
+      intensity: row.querySelector(".intensity").value,
+      volume: row.querySelector(".volume").value,
+    };
+  }
+
+  // Adds a week, with the same settings as the one before it unless given.
+  function addWeek(settings) {
     const previous = $("weeks").lastElementChild;
     const row = $("week-template").content.firstElementChild.cloneNode(true);
-    if (previous) {
-      for (const setting of [".intensity", ".volume"]) {
-        row.querySelector(setting).value = previous.querySelector(setting).value;
-      }
+    settings ??= previous && readWeek(previous);
+    if (settings) {
+      row.querySelector(".intensity").value = settings.intensity;
+      row.querySelector(".volume").value = settings.volume;
     }
     row.querySelector(".remove").addEventListener("click", () => {
       row.remove();
@@ -149,12 +176,14 @@
     return row;
   }
 
-  function addExercise() {
+  function addExercise({ name = "", days = [] } = {}) {
     const row = $("exercise-template").content.firstElementChild.cloneNode(true);
+    row.querySelector("input[type=text]").value = name;
     for (const day of DAYS) {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.value = day;
+      checkbox.checked = days.includes(day);
       const label = document.createElement("label");
       label.append(checkbox, " " + capitalize(day).slice(0, 3));
       row.querySelector(".days").append(label);
@@ -166,10 +195,7 @@
 
   function readRequest() {
     return {
-      weeks: [...$("weeks").children].map((row) => ({
-        intensity: row.querySelector(".intensity").value,
-        volume: row.querySelector(".volume").value,
-      })),
+      weeks: [...$("weeks").children].map(readWeek),
       exercises: [...document.querySelectorAll(".exercise")].map((row) => ({
         name: row.querySelector("input[type=text]").value,
         days: [...row.querySelectorAll("input:checked")].map((checkbox) => checkbox.value),
@@ -177,7 +203,73 @@
     };
   }
 
-  function showProgram(program) {
+  function fillForm(settings) {
+    $("weeks").replaceChildren();
+    $("exercises").replaceChildren();
+    settings.weeks.forEach((week) => addWeek(week));
+    settings.exercises.forEach((exercise) => addExercise(exercise));
+  }
+
+  // The settings of the program on the page when it isn't saved. The form may
+  // have changed since the program was created, so saving uses these.
+  let unsavedSettings = null;
+  // The id of the program on the page when it is saved.
+  let openId = null;
+
+  function clearProgram() {
+    unsavedSettings = null;
+    openId = null;
+    for (const id of ["error", "open-error", "save-error", "save-status"]) $(id).textContent = "";
+    $("save-form").hidden = true;
+    $("manage-form").hidden = true;
+    $("program-name").hidden = true;
+    $("program").replaceChildren();
+  }
+
+  function showUnsaved(program, settings) {
+    clearProgram();
+    unsavedSettings = settings;
+    $("save-form").hidden = false;
+    showWeeks(program);
+  }
+
+  function showSaved(saved) {
+    clearProgram();
+    openId = saved.id;
+    showName(saved.name);
+    $("program-name").hidden = false;
+    $("manage-form").hidden = false;
+    showWeeks(saved.program);
+  }
+
+  function showName(name) {
+    $("program-name").textContent = name;
+    $("new-program-name").value = name;
+  }
+
+  // Lists the saved programs, newest first, and selects the open one.
+  async function listSaved() {
+    try {
+      const response = await fetch("/api/programs");
+      const body = await response.json();
+      if (!response.ok) {
+        $("open-error").textContent = body.error;
+        return;
+      }
+      $("saved").replaceChildren(...body.map((saved) => {
+        const date = new Date(saved.created_at).toLocaleDateString();
+        const option = element("option", `${saved.name} (${date})`);
+        option.value = saved.id;
+        return option;
+      }));
+      if (openId !== null) $("saved").value = openId;
+      $("open-form").hidden = body.length === 0;
+    } catch {
+      $("open-error").textContent = SERVER_LOST;
+    }
+  }
+
+  function showWeeks(program) {
     $("program").replaceChildren(...program.weeks.map((week, index) => {
       const details = document.createElement("details");
       details.open = index === 0;
@@ -213,9 +305,13 @@
     return [element("h3", capitalize(workout.day)), table];
   }
 
-  async function postJson(path, body) {
+  function postJson(path, body) {
+    return sendJson("POST", path, body);
+  }
+
+  async function sendJson(method, path, body) {
     const response = await fetch(path, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -273,13 +369,98 @@
   $("add-week").addEventListener("click", () => addWeek().querySelector("select").focus());
   $("add").addEventListener("click", () => addExercise().querySelector("input").focus());
 
+  $("open-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    $("open-error").textContent = "";
+    try {
+      const response = await fetch(`/api/programs/${$("saved").value}`);
+      const body = await response.json();
+      if (response.ok) {
+        fillForm(body.settings);
+        showSaved(body);
+        $("program-name").scrollIntoView();
+      } else $("open-error").textContent = body.error;
+    } catch {
+      $("open-error").textContent = SERVER_LOST;
+    }
+  });
+
+  $("save-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const settings = unsavedSettings;
+    $("save-error").textContent = "";
+    $("save").disabled = true;
+    try {
+      const { ok, body } = await postJson("/api/programs", { name: $("save-name").value, settings });
+      if (ok) {
+        // Another program may have been created or opened in the meantime.
+        if (settings === unsavedSettings) {
+          showSaved(body);
+          $("save-status").textContent = "Saved.";
+        }
+        $("save-name").value = "";
+        await listSaved();
+      } else $("save-error").textContent = body.error;
+    } catch {
+      $("save-error").textContent = SERVER_LOST;
+    } finally {
+      $("save").disabled = false;
+    }
+  });
+
+  // Runs a change to the open program with its buttons off, and shows any error.
+  // The change gets the program's id and returns the response's error, if any.
+  async function changeOpenProgram(change) {
+    const id = openId;
+    $("save-error").textContent = "";
+    $("save-status").textContent = "";
+    $("rename").disabled = $("delete").disabled = true;
+    let error;
+    try {
+      error = await change(id);
+    } catch {
+      error = SERVER_LOST;
+    } finally {
+      $("rename").disabled = $("delete").disabled = false;
+    }
+    if (error) $("save-error").textContent = error;
+    else await listSaved();
+  }
+
+  $("manage-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    changeOpenProgram(async (id) => {
+      const name = $("new-program-name").value;
+      const { ok, body } = await sendJson("PATCH", `/api/programs/${id}`, { name });
+      if (!ok) return body.error;
+      // Another program may have been created or opened in the meantime.
+      if (id === openId) {
+        showName(body.name);
+        $("save-status").textContent = "Renamed.";
+      }
+    });
+  });
+
+  $("delete").addEventListener("click", () => {
+    const name = $("program-name").textContent;
+    if (!confirm(`Delete ${name}? This can't be undone.`)) return;
+    changeOpenProgram(async (id) => {
+      const response = await fetch(`/api/programs/${id}`, { method: "DELETE" });
+      if (!response.ok) return (await response.json()).error;
+      if (id === openId) {
+        clearProgram();
+        $("save-status").textContent = `Deleted ${name}.`;
+      }
+    });
+  });
+
   $("form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    $("error").textContent = "";
-    $("program").replaceChildren();
+    clearProgram();
+    const settings = readRequest();
     try {
-      const { ok, body } = await postJson("/api/program", readRequest());
-      if (ok) showProgram(body);
+      const { ok, body } = await postJson("/api/program", settings);
+      if (ok) showUnsaved(body, settings);
       else $("error").textContent = body.error;
     } catch {
       $("error").textContent = SERVER_LOST;
@@ -289,6 +470,7 @@
   addWeek();
   addExercise();
   suggestNames("");
+  listSaved();
 </script>
 </body>
 </html>

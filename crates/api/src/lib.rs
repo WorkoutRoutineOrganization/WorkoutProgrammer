@@ -1,9 +1,11 @@
 //! The HTTP API, which also serves the web page.
 
+mod database;
 mod exercises;
+mod programs;
 
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Query, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -12,30 +14,94 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
-pub use exercises::{AddError, Exercise, ExerciseDb, NewExercise, SEARCH_LIMIT};
+pub use database::Database;
+pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
+pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 
 const PAGE: &str = include_str!("../../../frontend/index.html");
 
-pub fn app(exercises: ExerciseDb) -> Router {
+pub fn app(database: Database) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/program", post(create_program))
         .route("/api/exercises", get(search_exercises).post(add_exercise))
-        .with_state(exercises)
+        .route("/api/programs", get(list_programs).post(save_program))
+        .route(
+            "/api/programs/{id}",
+            get(open_program)
+                .patch(rename_program)
+                .delete(delete_program),
+        )
+        .with_state(database)
 }
 
 async fn create_program(
-    State(exercises): State<ExerciseDb>,
+    State(database): State<Database>,
     request: Result<Json<ProgramRequest>, JsonRejection>,
 ) -> Result<Json<Program>, ApiError> {
     let Json(request) = request?;
-    let program = run_blocking(move || {
-        let names = request.exercises.iter().map(|plan| plan.name.as_str());
-        let rep_ranges = exercises.rep_ranges(names)?;
-        Ok(generate_program(&request, &rep_ranges)?)
+    let program = run_blocking(move || generate(&database, &request)).await?;
+    Ok(Json(program))
+}
+
+fn generate(database: &Database, request: &ProgramRequest) -> Result<Program, ApiError> {
+    let names = request.exercises.iter().map(|plan| plan.name.as_str());
+    let rep_ranges = database.rep_ranges(names)?;
+    Ok(generate_program(request, &rep_ranges)?)
+}
+
+async fn list_programs(
+    State(database): State<Database>,
+) -> Result<Json<Vec<ProgramSummary>>, ApiError> {
+    let programs = run_blocking(move || Ok(database.programs()?)).await?;
+    Ok(Json(programs))
+}
+
+/// Generates the program again instead of taking it from the request, so that
+/// only programs this server made are saved.
+async fn save_program(
+    State(database): State<Database>,
+    new: Result<Json<NewProgram>, JsonRejection>,
+) -> Result<(StatusCode, Json<SavedProgram>), ApiError> {
+    let Json(new) = new?;
+    let saved = run_blocking(move || {
+        let program = generate(&database, &new.settings)?;
+        Ok(database.save_program(&new, &program)?)
     })
     .await?;
-    Ok(Json(program))
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn open_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<SavedProgram>, ApiError> {
+    let Path(id) = id?;
+    let saved = run_blocking(move || Ok(database.program(id)?)).await?;
+    saved.map(Json).ok_or_else(ApiError::no_program)
+}
+
+async fn rename_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    rename: Result<Json<Rename>, JsonRejection>,
+) -> Result<Json<ProgramSummary>, ApiError> {
+    let Path(id) = id?;
+    let Json(rename) = rename?;
+    let renamed = run_blocking(move || Ok(database.rename_program(id, &rename)?)).await?;
+    renamed.map(Json).ok_or_else(ApiError::no_program)
+}
+
+async fn delete_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_program(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::no_program())
+    }
 }
 
 #[derive(Deserialize)]
@@ -45,20 +111,20 @@ struct SearchQuery {
 }
 
 async fn search_exercises(
-    State(exercises): State<ExerciseDb>,
+    State(database): State<Database>,
     query: Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Exercise>>, ApiError> {
     let Query(query) = query?;
-    let found = run_blocking(move || Ok(exercises.search(&query.search)?)).await?;
+    let found = run_blocking(move || Ok(database.search_exercises(&query.search)?)).await?;
     Ok(Json(found))
 }
 
 async fn add_exercise(
-    State(exercises): State<ExerciseDb>,
+    State(database): State<Database>,
     new: Result<Json<NewExercise>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Exercise>), ApiError> {
     let Json(new) = new?;
-    let added = run_blocking(move || Ok(exercises.add(&new)?)).await?;
+    let added = run_blocking(move || Ok(database.add_exercise(&new)?)).await?;
     Ok((StatusCode::CREATED, Json(added)))
 }
 
@@ -83,6 +149,13 @@ struct ErrorBody {
 }
 
 impl ApiError {
+    fn no_program() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: "That program doesn't exist. It may have been deleted.".to_owned(),
+        }
+    }
+
     /// An error whose details are in the server's output, not the response.
     fn internal() -> Self {
         Self {
@@ -111,6 +184,29 @@ impl From<AddError> for ApiError {
         Self {
             status,
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<SaveError> for ApiError {
+    fn from(error: SaveError) -> Self {
+        let status = match error {
+            SaveError::Database(error) => return error.into(),
+            SaveError::AlreadyExists { .. } => StatusCode::CONFLICT,
+            SaveError::BlankName | SaveError::LongName => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        Self {
+            status,
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        Self {
+            status: rejection.status(),
+            message: rejection.body_text(),
         }
     }
 }

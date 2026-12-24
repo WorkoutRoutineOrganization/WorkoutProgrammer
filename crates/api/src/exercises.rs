@@ -1,21 +1,17 @@
-//! The exercise database: a SQLite file that starts with a list of common
-//! exercises and that anyone using the app can add to.
+//! The exercise list, which starts with common exercises and which anyone using
+//! the app can add to.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
 
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+use rusqlite::{ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use workout_core::{Goal, InvalidRepRange, RepRange};
 
-const CREATE_EXERCISES: &str = include_str!("../migrations/001_exercises.sql");
+use crate::database::{Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name};
 
 /// The most exercises a search returns.
 pub const SEARCH_LIMIT: usize = 20;
-
-const MAX_NAME_LENGTH: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Exercise {
@@ -62,40 +58,11 @@ impl From<rusqlite::Error> for AddError {
     }
 }
 
-/// A handle to the database. Clones share one connection.
-#[derive(Clone)]
-pub struct ExerciseDb {
-    connection: Arc<Mutex<Connection>>,
-}
-
-impl ExerciseDb {
-    /// Opens the database file, creating it with the starting list if needed.
-    pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
-        Self::prepare(Connection::open(path)?)
-    }
-
-    /// Creates a database that is gone when it is dropped, for tests.
-    pub fn in_memory() -> rusqlite::Result<Self> {
-        Self::prepare(Connection::open_in_memory()?)
-    }
-
-    fn prepare(mut connection: Connection) -> rusqlite::Result<Self> {
-        let transaction = connection.transaction()?;
-        let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < 1 {
-            transaction.execute_batch(CREATE_EXERCISES)?;
-            transaction.execute_batch("PRAGMA user_version = 1")?;
-        }
-        transaction.commit()?;
-        Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-        })
-    }
-
+impl Database {
     /// Finds up to [`SEARCH_LIMIT`] exercises where every word in `text` starts a
     /// word in the name. Names that start with the whole text come first. Empty
     /// text returns the start of the list.
-    pub fn search(&self, text: &str) -> rusqlite::Result<Vec<Exercise>> {
+    pub fn search_exercises(&self, text: &str) -> rusqlite::Result<Vec<Exercise>> {
         let connection = self.connection();
         let start = lookup_name(text);
         if start.is_empty() {
@@ -159,8 +126,8 @@ impl ExerciseDb {
         Ok(rep_ranges)
     }
 
-    pub fn add(&self, new: &NewExercise) -> Result<Exercise, AddError> {
-        let name = new.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    pub fn add_exercise(&self, new: &NewExercise) -> Result<Exercise, AddError> {
+        let name = clean_name(&new.name);
         if name.is_empty() {
             return Err(AddError::BlankName);
         }
@@ -197,21 +164,6 @@ impl ExerciseDb {
             Err(error) => Err(error.into()),
         }
     }
-
-    fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        // A panic elsewhere can't leave SQLite half-changed, so carry on.
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// The form of a name used to compare it with others.
-fn lookup_name(name: &str) -> String {
-    name.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
 }
 
 /// Turns text into a full-text query that matches the start of each word. Each
@@ -242,19 +194,12 @@ fn read_rep_range(row: &Row<'_>, column: usize) -> rusqlite::Result<RepRange> {
         .map_err(|error| invalid_column(column, error))
 }
 
-fn invalid_column(
-    column: usize,
-    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
-) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn names(db: &ExerciseDb, text: &str) -> Vec<String> {
-        let found = db.search(text).unwrap();
+    fn names(db: &Database, text: &str) -> Vec<String> {
+        let found = db.search_exercises(text).unwrap();
         found.into_iter().map(|exercise| exercise.name).collect()
     }
 
@@ -269,7 +214,7 @@ mod tests {
 
     #[test]
     fn starting_list_uses_each_goals_reps() {
-        let db = ExerciseDb::in_memory().unwrap();
+        let db = Database::in_memory().unwrap();
         let connection = db.connection();
         let exercises: Vec<Exercise> = connection
             .prepare("SELECT name, goal, min_reps, max_reps FROM exercises")
@@ -292,7 +237,7 @@ mod tests {
 
     #[test]
     fn search_puts_names_that_start_with_the_text_first() {
-        let db = ExerciseDb::in_memory().unwrap();
+        let db = Database::in_memory().unwrap();
         let found = names(&db, "SNATCH");
         assert_eq!(
             found[..5],
@@ -309,7 +254,7 @@ mod tests {
 
     #[test]
     fn search_matches_the_start_of_words_in_any_order() {
-        let db = ExerciseDb::in_memory().unwrap();
+        let db = Database::in_memory().unwrap();
         assert_eq!(names(&db, "sn hang po"), ["Hang power snatch"]);
         assert_eq!(names(&db, "grip-close"), ["Close-grip bench press"]);
         assert!(names(&db, "natch").is_empty());
@@ -317,22 +262,23 @@ mod tests {
 
     #[test]
     fn search_accepts_any_text() {
-        let db = ExerciseDb::in_memory().unwrap();
-        db.add(&new_exercise("Développé couché")).unwrap();
+        let db = Database::in_memory().unwrap();
+        db.add_exercise(&new_exercise("Développé couché")).unwrap();
         assert_eq!(names(&db, "couche"), ["Développé couché"]);
         assert_eq!(names(&db, "").len(), SEARCH_LIMIT);
         for text in ["\"", "*", "a AND", "NOT", "name:", "(", "%", "\0", "a\0b"] {
-            db.search(text)
+            db.search_exercises(text)
                 .unwrap_or_else(|error| panic!("{text:?}: {error}"));
         }
     }
 
     #[test]
     fn names_that_differ_only_in_case_or_spacing_are_the_same() {
-        let db = ExerciseDb::in_memory().unwrap();
-        db.add(&new_exercise("Élévation  latérale")).unwrap();
+        let db = Database::in_memory().unwrap();
+        db.add_exercise(&new_exercise("Élévation  latérale"))
+            .unwrap();
         assert!(matches!(
-            db.add(&new_exercise(" élévation latérale ")),
+            db.add_exercise(&new_exercise(" élévation latérale ")),
             Err(AddError::AlreadyExists { .. })
         ));
     }
@@ -341,11 +287,11 @@ mod tests {
     fn added_exercises_are_kept_when_the_file_is_reopened() {
         let path = std::env::temp_dir().join(format!("workouts-test-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        ExerciseDb::open(&path)
+        Database::open(&path)
             .unwrap()
-            .add(&new_exercise("Zercher squat"))
+            .add_exercise(&new_exercise("Zercher squat"))
             .unwrap();
-        let reopened = names(&ExerciseDb::open(&path).unwrap(), "zercher");
+        let reopened = names(&Database::open(&path).unwrap(), "zercher");
         std::fs::remove_file(&path).unwrap();
         assert_eq!(reopened, ["Zercher squat"]);
     }
