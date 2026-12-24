@@ -25,42 +25,53 @@ async fn post(app: Router, path: &str, body: Value) -> (StatusCode, Value) {
     send(app, request).await
 }
 
-async fn post_week(body: Value) -> (StatusCode, Value) {
-    post(new_app(), "/api/week", body).await
+async fn post_program(body: Value) -> (StatusCode, Value) {
+    post(new_app(), "/api/program", body).await
 }
 
 #[tokio::test]
-async fn returns_a_week() {
-    let (status, body) = post_week(json!({
-        "intensity": "heavy",
-        "volume": "medium",
+async fn returns_each_week_in_order() {
+    let (status, body) = post_program(json!({
+        "weeks": [
+            { "intensity": "heavy", "volume": "medium" },
+            { "intensity": "light", "volume": "low" },
+        ],
         "exercises": [{ "name": "Snatch", "days": ["monday"] }],
     }))
     .await;
 
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body,
+    let week = |intensity: &str, volume: &str, sets: u8, reps: u8, percent: u8| {
         json!({
+            "intensity": intensity,
+            "volume": volume,
             "workouts": [{
                 "day": "monday",
                 "exercises": [{
                     "name": "Snatch",
                     "rep_range": { "min": 1, "max": 3 },
-                    "sets": 5,
-                    "reps": 3,
-                    "percent_of_one_rep_max": 85,
+                    "sets": sets,
+                    "reps": reps,
+                    "percent_of_one_rep_max": percent,
                 }],
             }],
+        })
+    };
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "weeks": [
+                week("heavy", "medium", 5, 3, 85),
+                week("light", "low", 6, 3, 60),
+            ],
         })
     );
 }
 
 #[tokio::test]
 async fn explains_what_is_missing() {
-    let (status, body) = post_week(json!({
-        "intensity": "heavy",
-        "volume": "medium",
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
         "exercises": [{ "name": "Snatch", "days": [] }],
     }))
     .await;
@@ -74,9 +85,8 @@ async fn explains_what_is_missing() {
 
 #[tokio::test]
 async fn returns_json_for_unknown_settings() {
-    let (status, body) = post_week(json!({
-        "intensity": "extreme",
-        "volume": "medium",
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "extreme", "volume": "medium" }],
         "exercises": [],
     }))
     .await;
@@ -111,16 +121,15 @@ async fn an_added_exercise_can_be_found_and_used() {
 
     let (_, body) = post(
         app,
-        "/api/week",
+        "/api/program",
         json!({
-            "intensity": "max",
-            "volume": "low",
+            "weeks": [{ "intensity": "max", "volume": "low" }],
             "exercises": [{ "name": "zottman CURL", "days": ["monday"] }],
         }),
     )
     .await;
     assert_eq!(
-        body["workouts"][0]["exercises"][0],
+        body["weeks"][0]["workouts"][0]["exercises"][0],
         json!({
             "name": "zottman CURL",
             "rep_range": { "min": 10, "max": 20 },

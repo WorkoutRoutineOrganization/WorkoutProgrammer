@@ -1,7 +1,7 @@
 # WorkoutProgrammer
 A rewrite of the workoutroutinegenerator as an application
 
-It creates one week of workouts from your exercises, the days you want to do them on, and the week's intensity and volume. Sets, reps and percentages follow Prilepin's table, within the suggested reps for each exercise.
+It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, and the days for each exercise. Every week has the same exercises on the same days. Sets, reps and percentages follow Prilepin's table, within the suggested reps for each exercise.
 
 ## Run it
 With [Rust](https://rustup.rs) installed:
@@ -17,6 +17,8 @@ The exercise list is kept in a SQLite file, `workouts.db`, created in the curren
 Run the tests with `cargo test --workspace`.
 
 ## How a week is chosen
+Each week depends only on its own settings, so two weeks with the same intensity and volume are identical. A program can have up to 52 weeks.
+
 Intensity picks the row of [Prilepin's table](https://torokhtiy.com/blogs/guides/prilepins-chart), and volume picks the minimum, optimal or maximum total reps in that row. An exercise whose suggested reps allow it gets this work on each of its days:
 
 | Intensity | % of 1RM | Low volume | Medium volume | High volume |
@@ -57,19 +59,21 @@ The percentages are of the exercise's own 1RM. Pulls are usually loaded from the
 - `frontend`: the web page
 
 ## API
-`POST /api/week`
+`POST /api/program`
 
 ```json
 {
-  "intensity": "moderate",
-  "volume": "medium",
+  "weeks": [
+    { "intensity": "moderate", "volume": "high" },
+    { "intensity": "heavy", "volume": "medium" }
+  ],
   "exercises": [{ "name": "Snatch", "days": ["monday", "thursday"] }]
 }
 ```
 
 Intensity is `light`, `moderate`, `heavy` or `max`. Volume is `low`, `medium` or `high`. A request that can't be used returns an `error` message.
 
-Each exercise in the response has its `rep_range`, or `null` if it isn't in the list. `percent_of_one_rep_max` is `null` when the table doesn't fit.
+The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `percent_of_one_rep_max` is `null` when the table doesn't fit.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 

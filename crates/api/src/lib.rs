@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
-use workout_core::{RequestError, Week, WeekRequest, generate_week};
+use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
 pub use exercises::{AddError, Exercise, ExerciseDb, NewExercise, SEARCH_LIMIT};
 
@@ -19,23 +19,23 @@ const PAGE: &str = include_str!("../../../frontend/index.html");
 pub fn app(exercises: ExerciseDb) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
-        .route("/api/week", post(create_week))
+        .route("/api/program", post(create_program))
         .route("/api/exercises", get(search_exercises).post(add_exercise))
         .with_state(exercises)
 }
 
-async fn create_week(
+async fn create_program(
     State(exercises): State<ExerciseDb>,
-    request: Result<Json<WeekRequest>, JsonRejection>,
-) -> Result<Json<Week>, ApiError> {
+    request: Result<Json<ProgramRequest>, JsonRejection>,
+) -> Result<Json<Program>, ApiError> {
     let Json(request) = request?;
-    let week = run_blocking(move || {
+    let program = run_blocking(move || {
         let names = request.exercises.iter().map(|plan| plan.name.as_str());
         let rep_ranges = exercises.rep_ranges(names)?;
-        Ok(generate_week(&request, &rep_ranges)?)
+        Ok(generate_program(&request, &rep_ranges)?)
     })
     .await?;
-    Ok(Json(week))
+    Ok(Json(program))
 }
 
 #[derive(Deserialize)]
