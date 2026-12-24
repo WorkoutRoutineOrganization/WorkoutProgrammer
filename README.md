@@ -44,18 +44,18 @@ Each exercise in the list has a goal, which sets its suggested reps per set unle
 
 | Goal | Reps per set | Examples |
 |---|---|---|
-| Olympic lift | 1–3 | Snatch, clean, clean and jerk |
-| Pull | 1–5 | Snatch pull, clean pull |
-| Strength | 1–12 | Squats, presses, deadlift |
+| Competition | 1–3 | Snatch, clean, clean and jerk |
+| Max power | 1–5 | Snatch pull, clean pull, push press |
+| General strength | 1–12 | Squats, bench press, strict press, deadlifts |
 | Bodybuilding | 8–20 | Curl, leg press, lateral raise |
 
-The ranges are coaching defaults, not limits set by research. Strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
+The ranges are coaching defaults, not limits set by research. General strength exercises can't go above 12. Muscle grows similarly [across a wide range of loads](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) when sets are hard enough, so 8–20 is a practical choice.
 
 They combine with the intensity like this:
 
 - **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so a snatch gets 10 × 3 at 65%. No exercise gets more than 10 sets.
 - **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, volume picks 2, 3 or 4 sets, and there is no exact rep count or percentage. Any reps in the suggested range will do, with a weight that leaves 1–3 in reserve.
-- **The exercise allows 10 or more reps, in a high-volume week at Moderate+ or lighter:** squats, presses and deadlifts get 4 sets of 8–12 the same way, because high volume at these intensities is for building muscle.
+- **The exercise allows 10 or more reps, in a high-volume week at Moderate+ or lighter:** general strength exercises get 4 sets of 8–12 the same way, because high volume at these intensities is for building muscle.
 - **The exercise needs fewer reps than the intensity asks for:** it gets the top of its own range, at the percentage for those reps.
 - **The exercise isn't in the list:** only the intensity limits the reps.
 
@@ -97,7 +97,7 @@ The response has the same `weeks` in the same order, each with its `workouts`. E
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
-`POST /api/exercises` adds an exercise. Goal is `olympic_lift`, `pull`, `strength` or `bodybuilding`. `min_reps` and `max_reps` are optional.
+`POST /api/exercises` adds an exercise. Goal is `competition`, `max_power`, `general_strength` or `bodybuilding`. `min_reps` and `max_reps` are optional.
 
 ```json
 { "name": "Zottman curl", "goal": "bodybuilding", "min_reps": 10, "max_reps": 15 }
