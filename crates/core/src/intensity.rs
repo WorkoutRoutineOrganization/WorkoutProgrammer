@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::rep_range::RepRange;
+use crate::top_set::TopSet;
 
 /// How heavy a week is, from heaviest to lightest. The "plus" levels are the
 /// heavier half of their pair.
@@ -31,6 +32,9 @@ pub enum Volume {
 /// The work to do for one exercise in one workout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Prescription {
+    /// The heavy set to do first, if the exercise has one. The rest of the work is
+    /// then its backoff sets.
+    pub top_set: Option<TopSet>,
     pub sets: u8,
     /// `None` when `flexible_reps` is given instead.
     pub reps: Option<u8>,
@@ -175,6 +179,12 @@ const MAX_SETS: u8 = 10;
 /// reps, and are close enough at 11 and 12.
 pub const MAX_CHOSEN_REPS: u8 = 12;
 
+/// The most a person can usually lift for a number of reps, as a percentage of the
+/// 1RM.
+pub(crate) fn hardest_percent(reps: u8) -> f64 {
+    MAX.percent_for_reps.at(f64::from(reps))
+}
+
 /// Chooses the work for an exercise from the week's settings, the exercise's
 /// suggested rep range, and the reps per set the user chose for it, if any.
 ///
@@ -226,6 +236,7 @@ pub fn prescribe(
         .min(setting.max_total_reps / reps)
         .clamp(1, MAX_SETS);
     Prescription {
+        top_set: None,
         sets,
         reps: Some(reps),
         flexible_reps: None,
@@ -237,6 +248,7 @@ pub fn prescribe(
 /// how many is this project's choice.
 fn by_effort(volume: Volume, reps: RepRange) -> Prescription {
     Prescription {
+        top_set: None,
         sets: match volume {
             Volume::Low => 2,
             Volume::Medium => 3,

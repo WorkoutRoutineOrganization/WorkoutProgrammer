@@ -84,6 +84,7 @@ async fn returns_each_week_in_order() {
                 "exercises": [{
                     "name": "Snatch",
                     "rep_range": { "min": 1, "max": 3 },
+                    "top_set": null,
                     "sets": sets,
                     "reps": reps,
                     "flexible_reps": null,
@@ -100,6 +101,30 @@ async fn returns_each_week_in_order() {
                 week("heavy", "medium", 5, 3, 84),
                 week("light", "low", 6, 3, 65),
             ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn returns_top_sets_before_the_backoff_sets() {
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "moderate", "volume": "low", "top_set_reps": 2 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+    }))
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["weeks"][0]["top_set_reps"], 2);
+    assert_eq!(
+        body["weeks"][0]["workouts"][0]["exercises"][0],
+        json!({
+            "name": "Back squat",
+            "rep_range": { "min": 1, "max": 12 },
+            "top_set": { "reps": 2, "rpe": 8, "percent_of_one_rep_max": 91, "backoff_drop_percent": 23 },
+            "sets": 3,
+            "reps": 3,
+            "flexible_reps": null,
+            "percent_of_one_rep_max": 70,
         })
     );
 }
@@ -166,6 +191,7 @@ async fn an_added_exercise_can_be_found_and_used() {
         json!({
             "name": "zottman CURL",
             "rep_range": { "min": 10, "max": 20 },
+            "top_set": null,
             "sets": 2,
             "reps": null,
             "flexible_reps": { "min": 10, "max": 20 },
@@ -211,11 +237,11 @@ async fn a_saved_program_can_be_listed_and_opened() {
     let settings = json!({
         "weeks": [
             { "intensity": "heavy", "volume": "medium" },
-            { "intensity": "light_plus", "volume": "low" },
+            { "intensity": "light_plus", "volume": "low", "top_set_reps": 4 },
         ],
         "exercises": [
             { "name": "Snatch", "days": ["monday", "friday"] },
-            { "name": "Back squat", "days": ["friday"], "reps": 8 },
+            { "name": "Back squat", "days": ["friday"], "reps": 8, "top_set": true },
         ],
     });
     let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;

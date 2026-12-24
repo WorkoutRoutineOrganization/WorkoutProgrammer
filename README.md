@@ -67,6 +67,28 @@ An exercise can have chosen reps, to get an exact count and a percentage in any 
 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
+## Top sets and backoff sets
+An exercise can start with a top set, which is one heavy set of 1 to 5 reps. The rest of its sets are then backoff sets.
+
+Each week can have its own top set reps. Without them, the week's settings choose:
+
+| Week | Top set | Guide weight |
+|---|---|---|
+| Heavy or Heavy+, at any volume | 1 rep | 93% |
+| Moderate or Moderate+, high volume | 5 reps | 84% |
+| Moderate or Moderate+, low or medium volume | 3 reps | 88% |
+| Light or Light+ | None, so that the week stays easy. Choosing the reps adds one | |
+| Max | None, because every set is already a heavy single | |
+
+- **Every top set aims for RPE 8**, which means two reps left. The weight should be adjusted on the day to match that. The percentage is only a guide, and is the Max curve's value for two more reps than the set has.
+- **Backoff sets are a percentage lighter than the top set**, so they follow what was actually lifted that day. The week sets the size of the drop: it is what takes the guide weight down to the week's usual percentage, and at least 5%. In a heavy, medium-volume week it is 10%, from 93% to 84%.
+- **The top set's reps count toward the exercise's total**, so longer top sets leave fewer backoff sets, but always at least one. Instead of 5 × 3, a heavy, medium-volume week has 4 × 3 after a single, and 3 × 3 after a five.
+- **Long backoff sets without an exact rep count** get a drop too, from the Max curve at the middle of their range with two reps left. For a squat after a top set of five, 8–12 reps start 12% lighter. The total counts them at the bottom of their range, so any top set replaces one of them. Sets averaging more than 10 reps get no drop.
+- **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they can't have one.
+- **Whether an exercise suits a top set is up to the user.** Snatches and cleans often fail on technique before strength runs out, which makes reps left hard to judge, but the app doesn't refuse them.
+
+A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
+
 ## Saved programs
 A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone.
 
@@ -91,9 +113,9 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 }
 ```
 
-Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. A week can have the `top_set_reps` for those exercises, from 1 to 5. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
+The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets, and don't include the top set. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
