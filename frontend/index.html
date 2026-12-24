@@ -301,7 +301,7 @@
       body.insertRow().append(
         element("td", exercise.name),
         element("td", `${exercise.sets} × ${exercise.reps
-          ?? `${exercise.rep_range.min}–${exercise.rep_range.max}`}`),
+          ?? `${exercise.flexible_reps.min}–${exercise.flexible_reps.max}`}`),
         element("td", exercise.percent_of_one_rep_max === null
           ? "1–3 reps short of failure"
           : `${exercise.percent_of_one_rep_max}% of 1RM`),

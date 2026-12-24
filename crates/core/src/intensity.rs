@@ -32,11 +32,12 @@ pub enum Volume {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Prescription {
     pub sets: u8,
-    /// `None` when the exercise needs more reps than the level is meant for. Any
-    /// reps in the exercise's range will do then, with a weight that leaves one to
-    /// three in reserve.
+    /// `None` when `flexible_reps` is given instead.
     pub reps: Option<u8>,
-    /// `None` when `reps` is.
+    /// For sets that build muscle, where the exact reps don't matter. Any number
+    /// in the range will do, with a weight that leaves one to three in reserve.
+    pub flexible_reps: Option<RepRange>,
+    /// `None` when `flexible_reps` is given.
     pub percent_of_one_rep_max: Option<u8>,
 }
 
@@ -133,6 +134,14 @@ impl Intensity {
         Self::Light,
     ];
 
+    /// Whether high volume at this level means longer sets instead of more of them.
+    fn suits_long_sets(self) -> bool {
+        match self {
+            Self::Max | Self::HeavyPlus | Self::Heavy => false,
+            Self::ModeratePlus | Self::Moderate | Self::LightPlus | Self::Light => true,
+        }
+    }
+
     fn setting(self) -> &'static IntensitySetting {
         match self {
             Self::Max => &MAX,
@@ -177,8 +186,9 @@ pub const MAX_CHOSEN_REPS: u8 = 12;
 /// Max ignores chosen reps, because its curve is close to the most a person can
 /// lift for each number of reps, which can't be repeated for several sets.
 ///
-/// An exercise whose range starts above the level's optimal reps uses
-/// [`by_effort`] instead. Without a rep range, only the level limits the reps.
+/// Two kinds of work use [`by_effort`] instead: exercises whose range starts above
+/// the level's optimal reps, and long sets of exercises like squats, which are for
+/// building muscle in high-volume weeks that aren't heavy. Without a rep range, only the level limits the reps.
 pub fn prescribe(
     intensity: Intensity,
     volume: Volume,
@@ -194,7 +204,13 @@ pub fn prescribe(
         let (mut min_reps, mut max_reps) = (setting.min_optimal_reps, setting.max_optimal_reps);
         if let Some(range) = rep_range {
             if range.min() > max_reps {
-                return by_effort(volume);
+                return by_effort(volume, range);
+            }
+            if volume == Volume::High
+                && intensity.suits_long_sets()
+                && let Some(long_sets) = range.long_sets()
+            {
+                return by_effort(volume, long_sets);
             }
             max_reps = max_reps.min(range.max());
             min_reps = min_reps.max(range.min()).min(max_reps);
@@ -212,13 +228,14 @@ pub fn prescribe(
     Prescription {
         sets,
         reps: Some(reps),
+        flexible_reps: None,
         percent_of_one_rep_max: Some(setting.percent_for_reps.at(f64::from(reps)).round() as u8),
     }
 }
 
-/// The work for exercises that need more reps than the level is meant for. Only
-/// the sets are set, by volume, and how many is this project's choice.
-fn by_effort(volume: Volume) -> Prescription {
+/// Work where any reps in the range will do. Volume sets the number of sets, and
+/// how many is this project's choice.
+fn by_effort(volume: Volume, reps: RepRange) -> Prescription {
     Prescription {
         sets: match volume {
             Volume::Low => 2,
@@ -226,6 +243,7 @@ fn by_effort(volume: Volume) -> Prescription {
             Volume::High => 4,
         },
         reps: None,
+        flexible_reps: Some(reps),
         percent_of_one_rep_max: None,
     }
 }
@@ -319,7 +337,7 @@ mod tests {
         for (intensity, expected) in expected {
             assert_eq!(schemes(intensity, None), expected, "{intensity:?}");
             // A range wider than the level's changes nothing.
-            assert_eq!(schemes(intensity, range(1, 12)), expected, "{intensity:?}");
+            assert_eq!(schemes(intensity, range(1, 9)), expected, "{intensity:?}");
         }
     }
 
@@ -338,9 +356,28 @@ mod tests {
         for intensity in Intensity::ALL {
             let work = prescribe(intensity, Volume::Medium, range(8, 20), None);
             assert_eq!(
-                (work.sets, work.reps, work.percent_of_one_rep_max),
-                (3, None, None)
+                (
+                    work.sets,
+                    work.reps,
+                    work.flexible_reps,
+                    work.percent_of_one_rep_max
+                ),
+                (3, None, range(8, 20), None)
             );
+        }
+    }
+
+    #[test]
+    fn squats_get_long_sets_in_high_volume_weeks_that_are_not_heavy() {
+        for intensity in Intensity::ALL {
+            for volume in VOLUMES {
+                let work = prescribe(intensity, volume, range(1, 12), None);
+                if volume == Volume::High && intensity.suits_long_sets() {
+                    assert_eq!((work.sets, work.flexible_reps), (4, range(8, 12)));
+                } else {
+                    assert_eq!(work, prescribe(intensity, volume, None, None));
+                }
+            }
         }
     }
 
@@ -388,6 +425,10 @@ mod tests {
                         let context = format!("{min}-{max} {intensity:?} {volume:?}: {work:?}");
                         assert!((1..=MAX_SETS).contains(&work.sets), "{context}");
                         assert_eq!(work.reps.is_some(), work.percent_of_one_rep_max.is_some());
+                        assert_eq!(work.reps.is_none(), work.flexible_reps.is_some());
+                        if let Some(reps) = work.flexible_reps {
+                            assert!(min <= reps.min() && reps.max() <= max, "{context}");
+                        }
                         if let Some(reps) = work.reps {
                             assert!((min..=max).contains(&reps), "{context}");
                             assert!(reps <= setting.max_optimal_reps, "{context}");

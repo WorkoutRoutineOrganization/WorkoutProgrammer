@@ -36,6 +36,7 @@ The ranges and curves are the project owner's. How the total is split is this pr
 Known limits:
 
 - **The curves are only used up to 12 reps per set.** All of them except Max are fitted to a chart that covers 1 to 10 reps, and drop too fast past that. At 20 reps, Light and Moderate are below zero.
+- **Not every pairing makes sense.** Max with high volume, for example, isn't meant to be planned. The page still offers every pairing for now.
 - **Totals are for one exercise in one workout.** Nothing limits the total work across a workout or week.
 
 ## Suggested reps
@@ -54,11 +55,12 @@ They combine with the intensity like this:
 
 - **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so a snatch gets 10 × 3 at 65%. No exercise gets more than 10 sets.
 - **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, volume picks 2, 3 or 4 sets, and there is no exact rep count or percentage. Any reps in the suggested range will do, with a weight that leaves 1–3 in reserve.
+- **The exercise allows 10 or more reps, in a high-volume week at Moderate+ or lighter:** squats, presses and deadlifts get 4 sets of 8–12 the same way, because high volume at these intensities is for building muscle.
 - **The exercise needs fewer reps than the intensity asks for:** it gets the top of its own range, at the percentage for those reps.
 - **The exercise isn't in the list:** only the intensity limits the reps.
 
 ### Choosing the reps yourself
-An intensity never picks more than 6 reps per set, so choose the reps for an exercise to get longer sets. They must be within its suggested reps and at most 12. Volume still sets the total reps, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
+An exercise can have chosen reps, to get an exact count and a percentage in any week. They must be within its suggested reps and at most 12. Volume still sets the total reps, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
 
 - **Max weeks stay at singles.** That curve is close to the most a person can lift for each number of reps, which can't be repeated for several sets.
 - **Long sets come out light.** At 12 reps, every other intensity except Heavy+ is below 60%. Loads above 60% [build more strength](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/).
@@ -91,7 +93,7 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 
 Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when the exercise needs more reps than the intensity allows.
+The response has the same `weeks` in the same order, each with its `workouts`. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 

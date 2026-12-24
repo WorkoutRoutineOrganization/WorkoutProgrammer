@@ -86,6 +86,7 @@ async fn returns_each_week_in_order() {
                     "rep_range": { "min": 1, "max": 3 },
                     "sets": sets,
                     "reps": reps,
+                    "flexible_reps": null,
                     "percent_of_one_rep_max": percent,
                 }],
             }],
@@ -167,6 +168,7 @@ async fn an_added_exercise_can_be_found_and_used() {
             "rep_range": { "min": 10, "max": 20 },
             "sets": 2,
             "reps": null,
+            "flexible_reps": { "min": 10, "max": 20 },
             "percent_of_one_rep_max": null,
         })
     );
