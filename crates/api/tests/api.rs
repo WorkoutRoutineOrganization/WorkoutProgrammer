@@ -120,7 +120,7 @@ async fn returns_top_sets_before_the_backoff_sets() {
         json!({
             "name": "Back squat",
             "rep_range": { "min": 1, "max": 12 },
-            "top_set": { "reps": 2, "rpe": 8, "percent_of_one_rep_max": 91 },
+            "top_set": { "reps": 2, "rpe": 8, "percent_of_one_rep_max": 91, "backoff_drop_percent": 23 },
             "sets": 3,
             "reps": 3,
             "flexible_reps": null,
