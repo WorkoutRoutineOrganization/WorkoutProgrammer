@@ -99,10 +99,13 @@
   <li>
     <span class="number"></span>
     <select class="intensity">
-      <option value="light">Light (60%)</option>
-      <option value="moderate" selected>Moderate (75%)</option>
-      <option value="heavy">Heavy (85%)</option>
-      <option value="max">Max (90%)</option>
+      <option value="light">Light</option>
+      <option value="light_plus">Light+</option>
+      <option value="moderate" selected>Moderate</option>
+      <option value="moderate_plus">Moderate+</option>
+      <option value="heavy">Heavy</option>
+      <option value="heavy_plus">Heavy+</option>
+      <option value="max">Max</option>
     </select>
     <select class="volume">
       <option value="low">Low volume</option>
@@ -274,7 +277,7 @@
       const details = document.createElement("details");
       details.open = index === 0;
       details.append(
-        element("summary", `Week ${index + 1}: ${week.intensity} intensity, ${week.volume} volume`),
+        element("summary", `Week ${index + 1}: ${week.intensity.replace("_plus", "+")} intensity, ${week.volume} volume`),
         ...week.workouts.flatMap(workoutElements),
       );
       return details;

@@ -3,7 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::prilepin::{Intensity, Prescription, Volume, prescribe};
+use crate::intensity::{Intensity, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

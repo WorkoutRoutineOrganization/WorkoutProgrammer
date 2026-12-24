@@ -1,0 +1,329 @@
+//! The intensity levels, and how the work for an exercise is chosen from them.
+
+use serde::{Deserialize, Serialize};
+
+use crate::rep_range::RepRange;
+
+/// How heavy a week is, from heaviest to lightest. The "plus" levels are the
+/// heavier half of their pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Intensity {
+    Max,
+    HeavyPlus,
+    Heavy,
+    ModeratePlus,
+    Moderate,
+    LightPlus,
+    Light,
+}
+
+/// Where in the level's total rep range the week lands: its minimum, its middle,
+/// or its maximum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Volume {
+    Low,
+    Medium,
+    High,
+}
+
+/// The work to do for one exercise in one workout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Prescription {
+    pub sets: u8,
+    pub reps: u8,
+    /// `None` when the exercise needs more reps than the level is meant for. The
+    /// weight is then chosen by effort: one that leaves one to three reps in
+    /// reserve.
+    pub percent_of_one_rep_max: Option<u8>,
+}
+
+/// A polynomial, with the constant term first.
+struct Polynomial(&'static [f64]);
+
+impl Polynomial {
+    fn at(&self, x: f64) -> f64 {
+        self.0.iter().rev().fold(0.0, |sum, term| sum * x + term)
+    }
+}
+
+/// What a level asks for from one exercise in one workout.
+struct IntensitySetting {
+    /// The percentage of the 1RM for a number of reps per set.
+    ///
+    /// Only used up to `max_optimal_reps`. Past about 10 reps every curve but
+    /// Max falls faster and faster, and Moderate and Light are below zero at 20.
+    percent_for_reps: Polynomial,
+    min_optimal_reps: u8,
+    max_optimal_reps: u8,
+    min_total_reps: u8,
+    max_total_reps: u8,
+}
+
+const MAX: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[100.0, -2.48, 0.0307, -0.000249, 0.00000125]),
+    min_optimal_reps: 1,
+    max_optimal_reps: 1,
+    min_total_reps: 4,
+    max_total_reps: 10,
+};
+
+const HEAVY_PLUS: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[97.711, -3.411, 0.1003, -0.0049]),
+    min_optimal_reps: 1,
+    max_optimal_reps: 2,
+    min_total_reps: 4,
+    max_total_reps: 10,
+};
+
+const HEAVY: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[92.825, -3.4844, 0.1733, -0.01]),
+    min_optimal_reps: 2,
+    max_optimal_reps: 4,
+    min_total_reps: 10,
+    max_total_reps: 20,
+};
+
+const MODERATE_PLUS: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[82.753, -3.2897, 0.2095, -0.0124]),
+    min_optimal_reps: 3,
+    max_optimal_reps: 6,
+    min_total_reps: 12,
+    max_total_reps: 24,
+};
+
+const MODERATE: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[77.707, -3.1739, 0.2206, -0.013]),
+    min_optimal_reps: 3,
+    max_optimal_reps: 6,
+    min_total_reps: 12,
+    max_total_reps: 24,
+};
+
+/// The curve is nearly the same as [`MODERATE_PLUS`], which makes this level
+/// heavier than [`MODERATE`]. That may be a copying mistake in the original.
+const LIGHT_PLUS: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[82.753, -3.2897, 0.2095, -0.012]),
+    min_optimal_reps: 3,
+    max_optimal_reps: 6,
+    min_total_reps: 18,
+    max_total_reps: 30,
+};
+
+const LIGHT: IntensitySetting = IntensitySetting {
+    percent_for_reps: Polynomial(&[72.67, -3.0766, 0.2387, -0.0143]),
+    min_optimal_reps: 3,
+    max_optimal_reps: 6,
+    min_total_reps: 18,
+    max_total_reps: 30,
+};
+
+impl Intensity {
+    /// Every level, from heaviest to lightest.
+    pub const ALL: [Self; 7] = [
+        Self::Max,
+        Self::HeavyPlus,
+        Self::Heavy,
+        Self::ModeratePlus,
+        Self::Moderate,
+        Self::LightPlus,
+        Self::Light,
+    ];
+
+    fn setting(self) -> &'static IntensitySetting {
+        match self {
+            Self::Max => &MAX,
+            Self::HeavyPlus => &HEAVY_PLUS,
+            Self::Heavy => &HEAVY,
+            Self::ModeratePlus => &MODERATE_PLUS,
+            Self::Moderate => &MODERATE,
+            Self::LightPlus => &LIGHT_PLUS,
+            Self::Light => &LIGHT,
+        }
+    }
+}
+
+impl IntensitySetting {
+    fn total_reps(&self, volume: Volume) -> u8 {
+        match volume {
+            Volume::Low => self.min_total_reps,
+            Volume::Medium => (self.min_total_reps + self.max_total_reps) / 2,
+            Volume::High => self.max_total_reps,
+        }
+    }
+}
+
+/// Sets get more reps before an exercise gets more sets than this.
+const PREFERRED_SETS: u8 = 6;
+
+/// The most sets given for one exercise in one workout.
+const MAX_SETS: u8 = 10;
+
+/// Chooses the work for an exercise from the week's settings and the exercise's
+/// suggested rep range.
+///
+/// Volume sets the total reps. The sets are as short as the level and the rep
+/// range allow, unless that takes more than [`PREFERRED_SETS`] sets. The level's
+/// curve then gives the percentage for that many reps.
+///
+/// An exercise whose range starts above the level's optimal reps uses
+/// [`by_effort`] instead. Without a rep range, only the level limits the reps.
+pub fn prescribe(
+    intensity: Intensity,
+    volume: Volume,
+    rep_range: Option<RepRange>,
+) -> Prescription {
+    let setting = intensity.setting();
+    let (mut min_reps, mut max_reps) = (setting.min_optimal_reps, setting.max_optimal_reps);
+    if let Some(range) = rep_range {
+        if range.min() > max_reps {
+            return by_effort(intensity, volume, range);
+        }
+        max_reps = max_reps.min(range.max());
+        min_reps = min_reps.max(range.min()).min(max_reps);
+    }
+    let total_reps = setting.total_reps(volume);
+    let reps = total_reps
+        .div_ceil(PREFERRED_SETS)
+        .clamp(min_reps, max_reps);
+    // Round up to reach the total, unless that goes over the level's maximum.
+    let sets = total_reps
+        .div_ceil(reps)
+        .min(setting.max_total_reps / reps)
+        .min(MAX_SETS);
+    Prescription {
+        sets,
+        reps,
+        percent_of_one_rep_max: Some(setting.percent_for_reps.at(f64::from(reps)).round() as u8),
+    }
+}
+
+/// The work for exercises that need more reps than the level is meant for:
+/// intensity picks the reps, from the bottom of the range in a max week to the
+/// top in a light week, and volume picks the sets. Both are this project's choice.
+fn by_effort(intensity: Intensity, volume: Volume, range: RepRange) -> Prescription {
+    let width = u16::from(range.max() - range.min());
+    let sixths_from_bottom = match intensity {
+        Intensity::Max => 0,
+        Intensity::HeavyPlus => 1,
+        Intensity::Heavy => 2,
+        Intensity::ModeratePlus => 3,
+        Intensity::Moderate => 4,
+        Intensity::LightPlus => 5,
+        Intensity::Light => 6,
+    };
+    Prescription {
+        sets: match volume {
+            Volume::Low => 2,
+            Volume::Medium => 3,
+            Volume::High => 4,
+        },
+        reps: range.min() + (width * sixths_from_bottom / 6) as u8,
+        percent_of_one_rep_max: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VOLUMES: [Volume; 3] = [Volume::Low, Volume::Medium, Volume::High];
+
+    fn range(min: u8, max: u8) -> Option<RepRange> {
+        Some(RepRange::new(min, max).unwrap())
+    }
+
+    /// Sets, reps and percentage for low, medium and high volume.
+    fn schemes(intensity: Intensity, rep_range: Option<RepRange>) -> [(u8, u8, u8); 3] {
+        VOLUMES.map(|volume| {
+            let work = prescribe(intensity, volume, rep_range);
+            (work.sets, work.reps, work.percent_of_one_rep_max.unwrap())
+        })
+    }
+
+    #[test]
+    fn curves_match_the_original_ones() {
+        // Worked out separately from the original coefficients, at 1 and 6 reps.
+        let expected = [
+            (Intensity::Max, 97.55, 86.17),
+            (Intensity::HeavyPlus, 94.40, 79.80),
+            (Intensity::Heavy, 89.50, 76.00),
+            (Intensity::ModeratePlus, 79.66, 67.88),
+            (Intensity::Moderate, 74.74, 63.80),
+            (Intensity::LightPlus, 79.66, 67.96),
+            (Intensity::Light, 69.82, 59.71),
+        ];
+        for (intensity, one_rep, six_reps) in expected {
+            let curve = &intensity.setting().percent_for_reps;
+            assert!((curve.at(1.0) - one_rep).abs() < 0.01, "{intensity:?}");
+            assert!((curve.at(6.0) - six_reps).abs() < 0.01, "{intensity:?}");
+        }
+    }
+
+    #[test]
+    fn each_level_has_its_own_schemes() {
+        let expected = [
+            (Intensity::Max, [(4, 1, 98), (7, 1, 98), (10, 1, 98)]),
+            (Intensity::HeavyPlus, [(4, 1, 94), (4, 2, 91), (5, 2, 91)]),
+            (Intensity::Heavy, [(5, 2, 86), (5, 3, 84), (5, 4, 81)]),
+            (
+                Intensity::ModeratePlus,
+                [(4, 3, 74), (6, 3, 74), (6, 4, 72)],
+            ),
+            (Intensity::Moderate, [(4, 3, 70), (6, 3, 70), (6, 4, 68)]),
+            (Intensity::LightPlus, [(6, 3, 74), (6, 4, 72), (6, 5, 70)]),
+            (Intensity::Light, [(6, 3, 65), (6, 4, 63), (6, 5, 61)]),
+        ];
+        for (intensity, expected) in expected {
+            assert_eq!(schemes(intensity, None), expected, "{intensity:?}");
+            // A range wider than the level's changes nothing.
+            assert_eq!(schemes(intensity, range(1, 12)), expected, "{intensity:?}");
+        }
+    }
+
+    #[test]
+    fn low_rep_exercises_get_more_sets_and_the_weight_for_their_reps() {
+        assert_eq!(
+            schemes(Intensity::Light, range(1, 3)),
+            [(6, 3, 65), (8, 3, 65), (10, 3, 65)]
+        );
+        // Seven sets of three would be over the level's 20 reps.
+        assert_eq!(schemes(Intensity::Heavy, range(1, 3))[2], (6, 3, 84));
+    }
+
+    #[test]
+    fn high_rep_exercises_use_their_own_range() {
+        let work = Intensity::ALL.map(|intensity| {
+            let work = prescribe(intensity, Volume::Medium, range(8, 20));
+            assert_eq!(work.percent_of_one_rep_max, None);
+            (work.sets, work.reps)
+        });
+        assert_eq!(
+            work,
+            [(3, 8), (3, 10), (3, 12), (3, 14), (3, 16), (3, 18), (3, 20)]
+        );
+    }
+
+    #[test]
+    fn every_range_gives_usable_work() {
+        for min in 1..=100 {
+            for max in min..=100 {
+                for intensity in Intensity::ALL {
+                    let setting = intensity.setting();
+                    for volume in VOLUMES {
+                        let work = prescribe(intensity, volume, range(min, max));
+                        let context = format!("{min}-{max} {intensity:?} {volume:?}: {work:?}");
+                        assert!((min..=max).contains(&work.reps), "{context}");
+                        assert!((1..=MAX_SETS).contains(&work.sets), "{context}");
+                        if let Some(percent) = work.percent_of_one_rep_max {
+                            assert!(work.reps <= setting.max_optimal_reps, "{context}");
+                            assert!(work.sets * work.reps <= setting.max_total_reps, "{context}");
+                            assert!((55..=100).contains(&percent), "{context}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

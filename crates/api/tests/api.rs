@@ -96,8 +96,8 @@ async fn returns_each_week_in_order() {
         body,
         json!({
             "weeks": [
-                week("heavy", "medium", 5, 3, 85),
-                week("light", "low", 6, 3, 60),
+                week("heavy", "medium", 5, 3, 84),
+                week("light", "low", 6, 3, 65),
             ],
         })
     );
@@ -205,7 +205,7 @@ async fn a_saved_program_can_be_listed_and_opened() {
     let settings = json!({
         "weeks": [
             { "intensity": "heavy", "volume": "medium" },
-            { "intensity": "light", "volume": "low" },
+            { "intensity": "light_plus", "volume": "low" },
         ],
         "exercises": [{ "name": "Snatch", "days": ["monday", "friday"] }],
     });
