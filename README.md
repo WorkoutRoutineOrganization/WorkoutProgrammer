@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list and saved programs are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs and logged top sets are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -68,7 +68,7 @@ An exercise can have chosen reps, to get an exact count and a percentage in any 
 The percentages are of the exercise's own 1RM. Pulls are usually loaded from the snatch or clean 1RM instead, [often at 100% or more](https://dxpprod.nsca.com/globalassets/about/position-statements/weighlifting-for-sports-performance.pdf), which this project doesn't do yet.
 
 ## Top sets and backoff sets
-An exercise can start with a top set, which is one heavy set of 1 to 5 reps. The rest of its sets are then backoff sets.
+An exercise can start with a top set, which is one heavy set of 1 to 5 reps. The rest of its sets are then backoff sets. Longer top sets are [volume top sets](#volume-top-sets-and-dropsets).
 
 Each week can have its own top set reps. Without them, the week's settings choose:
 
@@ -84,15 +84,45 @@ Each week can have its own top set reps. Without them, the week's settings choos
 - **Backoff sets are a percentage lighter than the top set**, so they follow what was actually lifted that day. The week sets the size of the drop: it is what takes the guide weight down to the week's usual percentage, and at least 5%. In a heavy, medium-volume week it is 10%, from 93% to 84%.
 - **The top set's reps count toward the exercise's total**, so longer top sets leave fewer backoff sets, but always at least one. Instead of 5 × 3, a heavy, medium-volume week has 4 × 3 after a single, and 3 × 3 after a five.
 - **Long backoff sets without an exact rep count** get a drop too, from the Max curve at the middle of their range with two reps left. For a squat after a top set of five, 8–12 reps start 12% lighter. The total counts them at the bottom of their range, so any top set replaces one of them. Sets averaging more than 10 reps get no drop.
-- **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they can't have one.
+- **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they can only have a volume top set. Weeks without one leave their sets as usual.
 - **Whether an exercise suits a top set is up to the user.** Snatches and cleans often fail on technique before strength runs out, which makes reps left hard to judge, but the app doesn't refuse them.
 
 A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
 
+### Volume top sets and dropsets
+A week can have a top set of 6 to 12 reps instead, for building muscle. Volume dropsets follow it, as in Cody Lefever's [General Gainz](https://swoleateveryheight.blogspot.com/2022/01/), where they are also called half-sets. They keep the top set's weight and drop its reps:
+
+| Top set at RPE 9 | Guide weight for every set | Reps per dropset |
+|---|---|---|
+| 6 | 84% | 4 |
+| 8 | 80% | 5 |
+| 10 | 76% | 6 |
+| 12 | 72% | 7 |
+
+- **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
+- **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
+- **There are 4 to 6 dropsets.** The week's intensity and volume give a total, as in the first table, and there are as many dropsets as it takes to reach it together with the top set. In a high-volume, Light week, a top set of 6 has 6 dropsets and one of 8 has 5. Many weeks have so few total reps that they get the minimum of 4, and go over the total.
+- **They are only used when chosen.** Leaving out the top set reps never gives one. Max weeks have no top set.
+- **The exercise's suggested reps apply to the top set.** Curls get at least 8 reps. Exercises that stop at 5 reps or fewer, such as snatches, get a heavy top set and backoff sets instead.
+- **An exercise's own chosen reps are ignored in these weeks.**
+
+General Gainz sets the method, but RPE 9, how the RPE picks the share, how the number of sets is chosen, and going past 10 reps are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
+
 ## Saved programs
-A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone.
+A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged top sets are kept.
 
 Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
+
+## Logging top sets
+In a saved program, each top set can be logged with its date, weight in kg, reps done and RPE. RPE can be in half steps. Logging the same top set again replaces its earlier log.
+
+Logs belong to the exercise as well as the program. "Logged top sets" on the page shows an exercise's history across all programs, so it can be followed over time. Renaming a program keeps its logs, and so does deleting it. A single log can be deleted from the history. Like programs, logs are shared by everyone using the same database.
+
+Known limits:
+
+- **RPE is an estimate.** In one study, summarised [here](https://frontiersin.org/articles/10.3389/fpsyg.2020.565416/full), people had about 2 more reps left than they thought when they called 1 left, and about 5 more when they called 5. Those were long sets, and guesses tend to be better with heavier loads. A 1RM worked out from one log will be rough, and hard sets will say more than easy ones.
+- **Exercises are matched by name.** "Back squat" and "Squat" have separate histories.
+- **Only completed reps can be logged**, so a failed single can't be. Backoff sets can't be logged yet.
 
 ## Layout
 - `crates/core`: the generator, with no web code
@@ -113,9 +143,9 @@ Both the settings and the resulting sets, reps and percentages are saved. A save
 }
 ```
 
-Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. A week can have the `top_set_reps` for those exercises, from 1 to 5. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. A week can have the `top_set_reps` for those exercises, from 1 to 12. More than 5 gives volume top sets and dropsets. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets, and don't include the top set. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
+The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
@@ -142,3 +172,21 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 `GET /api/programs` lists the `id`, `name` and `created_at` of every saved program, newest first. `GET /api/programs/{id}` returns one in full.
 
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
+
+`PUT /api/programs/{id}/top-sets` logs one of a saved program's top sets, or replaces its log. `week` counts from 1, and `performed_on` is the date where the user is.
+
+```json
+{
+  "week": 1,
+  "day": "monday",
+  "exercise": "Back squat",
+  "performed_on": "2026-12-21",
+  "weight_kg": 142.5,
+  "reps": 1,
+  "rpe": 8.5
+}
+```
+
+The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. `GET /api/programs/{id}/top-sets` lists a program's logs.
+
+`GET /api/top-sets?exercise=back squat` lists an exercise's logs from every program, newest first. `GET /api/top-sets/exercises` lists the names that have logs. `DELETE /api/top-sets/{id}` deletes one.

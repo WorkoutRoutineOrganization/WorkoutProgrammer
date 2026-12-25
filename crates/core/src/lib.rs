@@ -14,4 +14,4 @@ pub use program::{
     WeekSettings, Workout, generate_program,
 };
 pub use rep_range::{InvalidRepRange, MAX_REPS, RepRange};
-pub use top_set::{MAX_TOP_SET_REPS, TopSet};
+pub use top_set::{MAX_TOP_SET_REPS, TopSet, dropset_reps};

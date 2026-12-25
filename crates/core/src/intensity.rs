@@ -146,6 +146,11 @@ impl Intensity {
         }
     }
 
+    /// The total reps for one exercise in one workout.
+    pub(crate) fn total_reps(self, volume: Volume) -> u8 {
+        self.setting().total_reps(volume)
+    }
+
     fn setting(self) -> &'static IntensitySetting {
         match self {
             Self::Max => &MAX,

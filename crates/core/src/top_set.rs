@@ -1,5 +1,8 @@
 //! Top sets: one heavy set before an exercise's other sets, which then become
 //! its lighter backoff sets.
+//!
+//! A top set of more than [`MAX_HEAVY_REPS`] is a volume top set, for building
+//! muscle. The sets after it are volume dropsets, with the same weight and fewer reps.
 
 use serde::Serialize;
 
@@ -7,13 +10,25 @@ use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, hardest
 use crate::rep_range::RepRange;
 
 /// The most reps in a top set.
-pub const MAX_TOP_SET_REPS: u8 = 5;
+pub const MAX_TOP_SET_REPS: u8 = MAX_CHOSEN_REPS;
 
-/// How many more reps should be possible after a top set. Its RPE is ten minus this.
+/// The most reps in a heavy top set. Longer ones are volume top sets.
+pub(crate) const MAX_HEAVY_REPS: u8 = 5;
+
+/// How many more reps should be possible after a heavy top set. Its RPE is ten minus
+/// this.
 const REPS_LEFT: u8 = 2;
 
 /// How much lighter than the top set backoff sets are at least, in percent.
 const MIN_BACKOFF_DROP: f64 = 5.0;
+
+/// How many more reps should be possible after a volume top set, which is close to
+/// the most reps possible.
+const VOLUME_REPS_LEFT: u8 = 1;
+
+/// The fewest and most dropsets after a volume top set.
+const MIN_DROPSETS: u8 = 4;
+const MAX_DROPSETS: u8 = 6;
 
 /// One set, as heavy as `rpe` allows on the day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,7 +38,7 @@ pub struct TopSet {
     /// What a set this hard usually weighs. The RPE decides the real weight.
     pub percent_of_one_rep_max: u8,
     /// How much lighter than the weight actually lifted the backoff sets are, in
-    /// percent. `None` when they are too long to say.
+    /// percent. It is zero for dropsets, and `None` for sets too long to say.
     pub backoff_drop_percent: Option<u8>,
 }
 
@@ -39,18 +54,31 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
     }
 }
 
-/// Whether any top set is within the exercise's suggested reps.
-pub(crate) fn suits(rep_range: RepRange) -> bool {
-    rep_range.min() <= MAX_TOP_SET_REPS
+/// Whether the user chose a volume top set.
+fn is_volume(chosen_reps: Option<u8>) -> bool {
+    chosen_reps.is_some_and(|reps| reps > MAX_HEAVY_REPS)
+}
+
+/// Whether the exercise's suggested reps allow the kind of top set that was chosen.
+pub(crate) fn suits(rep_range: RepRange, chosen_reps: Option<u8>) -> bool {
+    let most_reps = if is_volume(chosen_reps) {
+        MAX_TOP_SET_REPS
+    } else {
+        MAX_HEAVY_REPS
+    };
+    rep_range.min() <= most_reps
 }
 
 /// Puts a top set before the sets in `work`, which become its backoff sets. The
-/// reps are moved into `rep_range`, which must suit top sets.
+/// reps are moved into `rep_range`. Without a suitable top set, `work` stays as it is.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
 /// fewer backoff sets, but at least one. Light weeks only have a top set when its
 /// reps are chosen. Max weeks never do, because all their sets are already singles
 /// heavier than one.
+///
+/// A volume top set replaces `work` with [`volume_sets`], unless the exercise's
+/// reps are too low for one.
 pub(crate) fn add_top_set(
     work: Prescription,
     intensity: Intensity,
@@ -58,7 +86,7 @@ pub(crate) fn add_top_set(
     rep_range: Option<RepRange>,
     chosen_reps: Option<u8>,
 ) -> Prescription {
-    if intensity == Intensity::Max {
+    if intensity == Intensity::Max || rep_range.is_some_and(|range| !suits(range, chosen_reps)) {
         return work;
     }
     let Some(mut reps) = chosen_reps.or_else(|| usual_reps(intensity, volume)) else {
@@ -66,6 +94,9 @@ pub(crate) fn add_top_set(
     };
     if let Some(range) = rep_range {
         reps = reps.clamp(range.min(), range.max());
+    }
+    if reps > MAX_HEAVY_REPS {
+        return volume_sets(intensity, volume, reps);
     }
     let percent = hardest_percent(reps + REPS_LEFT).round();
     let backoff_drop = backoff_percent(&work).map(|backoff| {
@@ -95,6 +126,44 @@ pub(crate) fn add_top_set(
             .map(|drop| (percent * (1.0 - drop / 100.0)).round() as u8),
         ..work
     }
+}
+
+/// A volume top set and its dropsets, as in Cody Lefever's General Gainz. The
+/// dropsets keep the top set's weight and drop its reps instead.
+///
+/// There are as many as it takes to reach the week's total reps, within
+/// [`MIN_DROPSETS`] and [`MAX_DROPSETS`].
+fn volume_sets(intensity: Intensity, volume: Volume, reps: u8) -> Prescription {
+    let rpe = 10 - VOLUME_REPS_LEFT;
+    let percent = hardest_percent(reps + VOLUME_REPS_LEFT).round() as u8;
+    let dropset_reps = dropset_reps(reps, f64::from(rpe));
+    let sets = intensity
+        .total_reps(volume)
+        .saturating_sub(reps)
+        .div_ceil(dropset_reps)
+        .clamp(MIN_DROPSETS, MAX_DROPSETS);
+    Prescription {
+        top_set: Some(TopSet {
+            reps,
+            rpe,
+            percent_of_one_rep_max: percent,
+            backoff_drop_percent: Some(0),
+        }),
+        sets,
+        reps: Some(dropset_reps),
+        flexible_reps: None,
+        percent_of_one_rep_max: Some(percent),
+    }
+}
+
+/// The reps in each dropset after a volume top set of `reps` at `rpe`: from half of
+/// them at RPE 10 to two thirds at RPE 8 or less.
+pub fn dropset_reps(reps: u8, rpe: f64) -> u8 {
+    let reps_left = (10.0 - rpe).clamp(0.0, 2.0);
+    let share = 0.5 + reps_left / 12.0;
+    let least = reps.div_ceil(2);
+    let most = (u16::from(reps) * 2 / 3) as u8;
+    ((f64::from(reps) * share).round() as u8).clamp(least, most.max(least))
 }
 
 /// What the backoff sets should weigh, as a percentage of the 1RM.
@@ -208,15 +277,79 @@ mod tests {
         assert_eq!(reps(range(1, 3), None), 3);
         assert_eq!(reps(range(4, 8), Some(1)), 4);
         assert_eq!(reps(range(1, 12), Some(2)), 2);
-        assert!(suits(RepRange::new(5, 8).unwrap()));
-        assert!(!suits(RepRange::new(6, 8).unwrap()));
+        // Snatches are too short for a volume top set, so they get a heavy one.
+        assert_eq!(reps(range(1, 3), Some(8)), 3);
+        assert_eq!(reps(range(8, 20), Some(6)), 8);
+    }
+
+    #[test]
+    fn the_kind_of_top_set_must_suit_the_exercise() {
+        let suits = |min, max, reps| suits(RepRange::new(min, max).unwrap(), reps);
+        assert!(suits(5, 8, None));
+        assert!(!suits(6, 8, None));
+        assert!(!suits(8, 20, Some(5)));
+        assert!(suits(8, 20, Some(6)));
+        assert!(suits(12, 20, Some(6)));
+        assert!(!suits(13, 20, Some(12)));
+
+        let curls = prescribe(Intensity::Moderate, Volume::High, range(8, 20), None);
+        let with_heavy = with_top_set(Intensity::Moderate, Volume::High, range(8, 20), Some(5));
+        assert_eq!(with_heavy, curls);
+    }
+
+    #[test]
+    fn dropsets_keep_the_weight_and_drop_the_reps() {
+        let schemes = [6, 8, 10, 12].map(|reps| {
+            let work = with_top_set(Intensity::Moderate, Volume::High, range(1, 12), Some(reps));
+            let top_set = work.top_set.unwrap();
+            assert_eq!((top_set.reps, top_set.rpe), (reps, 9));
+            assert_eq!(top_set.backoff_drop_percent, Some(0));
+            assert_eq!(
+                work.percent_of_one_rep_max,
+                Some(top_set.percent_of_one_rep_max)
+            );
+            assert_eq!(work.flexible_reps, None);
+            (
+                top_set.percent_of_one_rep_max,
+                work.sets,
+                work.reps.unwrap(),
+            )
+        });
+        assert_eq!(schemes, [(84, 5, 4), (80, 4, 5), (76, 4, 6), (72, 4, 7)]);
+    }
+
+    #[test]
+    fn dropsets_reach_the_weeks_total_reps_within_four_to_six_sets() {
+        let sets = |intensity, reps| {
+            VOLUMES.map(|volume| with_top_set(intensity, volume, None, Some(reps)).sets)
+        };
+        assert_eq!(sets(Intensity::Moderate, 6), [4, 4, 5]);
+        assert_eq!(sets(Intensity::Light, 6), [4, 5, 6]);
+        assert_eq!(sets(Intensity::Light, 8), [4, 4, 5]);
+        assert_eq!(sets(Intensity::Light, 12), [4, 4, 4]);
+        assert_eq!(sets(Intensity::HeavyPlus, 8), [4, 4, 4]);
+    }
+
+    #[test]
+    fn harder_top_sets_have_shorter_dropsets() {
+        let reps = |done| [7.0, 8.0, 9.0, 10.0].map(|rpe| dropset_reps(done, rpe));
+        assert_eq!(reps(6), [4, 4, 4, 3]);
+        assert_eq!(reps(8), [5, 5, 5, 4]);
+        assert_eq!(reps(10), [6, 6, 6, 5]);
+        assert_eq!(reps(12), [8, 8, 7, 6]);
+        for done in 1..=100 {
+            for half_steps in 2..=20 {
+                let reps = dropset_reps(done, f64::from(half_steps) / 2.0);
+                assert!(reps >= done.div_ceil(2) && reps <= done, "{done}: {reps}");
+            }
+        }
     }
 
     #[test]
     fn backoff_sets_are_always_lighter() {
         for intensity in Intensity::ALL {
             for volume in VOLUMES {
-                for reps in 1..=MAX_TOP_SET_REPS {
+                for reps in 1..=MAX_HEAVY_REPS {
                     let work = with_top_set(intensity, volume, None, Some(reps));
                     let Some(top_set) = work.top_set else {
                         assert_eq!(intensity, Intensity::Max);
@@ -234,6 +367,10 @@ mod tests {
         for volume in VOLUMES {
             assert_eq!(
                 with_top_set(Intensity::Max, volume, None, Some(5)),
+                prescribe(Intensity::Max, volume, None, None)
+            );
+            assert_eq!(
+                with_top_set(Intensity::Max, volume, None, Some(8)),
                 prescribe(Intensity::Max, volume, None, None)
             );
         }
