@@ -146,6 +146,11 @@ impl Intensity {
         }
     }
 
+    /// The total reps for one exercise in one workout.
+    pub(crate) fn total_reps(self, volume: Volume) -> u8 {
+        self.setting().total_reps(volume)
+    }
+
     fn setting(self) -> &'static IntensitySetting {
         match self {
             Self::Max => &MAX,
@@ -244,21 +249,16 @@ pub fn prescribe(
     }
 }
 
-/// The number of sets for building muscle, where each set is close to failure. It
-/// is this project's choice.
-pub(crate) fn hard_sets(volume: Volume) -> u8 {
-    match volume {
-        Volume::Low => 2,
-        Volume::Medium => 3,
-        Volume::High => 4,
-    }
-}
-
-/// Work where any reps in the range will do. Volume sets the number of sets.
+/// Work where any reps in the range will do. Volume sets the number of sets, and
+/// how many is this project's choice.
 fn by_effort(volume: Volume, reps: RepRange) -> Prescription {
     Prescription {
         top_set: None,
-        sets: hard_sets(volume),
+        sets: match volume {
+            Volume::Low => 2,
+            Volume::Medium => 3,
+            Volume::High => 4,
+        },
         reps: None,
         flexible_reps: Some(reps),
         percent_of_one_rep_max: None,

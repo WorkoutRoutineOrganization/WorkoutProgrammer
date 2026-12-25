@@ -90,23 +90,23 @@ Each week can have its own top set reps. Without them, the week's settings choos
 A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
 
 ### Volume top sets and dropsets
-A week can have a top set of 6 to 12 reps instead, for building muscle. It is followed by dropsets, which have the same reps at a lower weight:
+A week can have a top set of 6 to 12 reps instead, for building muscle. Volume dropsets follow it, as in Cody Lefever's [General Gainz](https://swoleateveryheight.blogspot.com/2022/01/), where they are also called half-sets. They keep the top set's weight and drop its reps:
 
-| Reps | Top set at RPE 8 | Dropsets |
+| Top set at RPE 9 | Guide weight for every set | Reps per dropset |
 |---|---|---|
-| 6 | 82% | 74% |
-| 8 | 78% | 70% |
-| 10 | 74% | 67% |
-| 12 | 71% | 64% |
+| 6 | 84% | 4 |
+| 8 | 80% | 5 |
+| 10 | 76% | 6 |
+| 12 | 72% | 7 |
 
-- **These are not drop sets in the no-rest sense.** Rest as usual between them.
-- **Dropsets are 10% lighter than the top set.** The top set leaves two reps, and the drop makes up for tiredness so that the reps can be repeated. RPE decides the real weight of the top set, so the percentages are only a guide.
-- **Volume sets the number of sets:** 1, 2 or 3 dropsets after the top set, so 2, 3 or 4 sets in total. The week's intensity doesn't matter, except that Max weeks have no top set. Its percentages for these reps would mostly be too light to come close to failure.
-- **They are only used when chosen.** Leaving out the top set reps never gives one.
-- **The exercise's suggested reps still apply.** Curls get at least 8 reps. Exercises that stop at 5 reps or fewer, such as snatches, get a heavy top set and backoff sets instead.
-- **An exercise's own chosen reps are ignored in these weeks**, so that the dropsets match the top set.
+- **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
+- **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
+- **There are 4 to 6 dropsets.** The week's intensity and volume give a total, as in the first table, and there are as many dropsets as it takes to reach it together with the top set. In a high-volume, Light week, a top set of 6 has 6 dropsets and one of 8 has 5. Many weeks have so few total reps that they get the minimum of 4, and go over the total.
+- **They are only used when chosen.** Leaving out the top set reps never gives one. Max weeks have no top set.
+- **The exercise's suggested reps apply to the top set.** Curls get at least 8 reps. Exercises that stop at 5 reps or fewer, such as snatches, get a heavy top set and backoff sets instead.
+- **An exercise's own chosen reps are ignored in these weeks.**
 
-The 10% drop, the RPE and the set counts are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
+General Gainz sets the method, but RPE 9, how the RPE picks the share, how the number of sets is chosen, and going past 10 reps are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
 
 ## Saved programs
 A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged top sets are kept.
@@ -187,6 +187,6 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 }
 ```
 
-The response adds the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. `GET /api/programs/{id}/top-sets` lists a program's logs.
+The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. `GET /api/programs/{id}/top-sets` lists a program's logs.
 
 `GET /api/top-sets?exercise=back squat` lists an exercise's logs from every program, newest first. `GET /api/top-sets/exercises` lists the names that have logs. `DELETE /api/top-sets/{id}` deletes one.

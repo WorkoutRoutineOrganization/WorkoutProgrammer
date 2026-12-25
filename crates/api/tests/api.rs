@@ -143,11 +143,11 @@ async fn returns_volume_top_sets_before_the_dropsets() {
         json!({
             "name": "Back squat",
             "rep_range": { "min": 1, "max": 12 },
-            "top_set": { "reps": 8, "rpe": 8, "percent_of_one_rep_max": 78, "backoff_drop_percent": 10 },
-            "sets": 3,
-            "reps": 8,
+            "top_set": { "reps": 8, "rpe": 9, "percent_of_one_rep_max": 80, "backoff_drop_percent": 0 },
+            "sets": 4,
+            "reps": 5,
             "flexible_reps": null,
-            "percent_of_one_rep_max": 70,
+            "percent_of_one_rep_max": 80,
         })
     );
 }
@@ -472,6 +472,7 @@ async fn a_logged_top_set_can_be_read_and_corrected() {
     expected["id"] = log["id"].clone();
     expected["program_id"] = log["program_id"].clone();
     expected["program_name"] = json!("Peak");
+    expected["dropset_reps"] = json!(1);
     assert_eq!(log, expected);
     assert_eq!(get(app.clone(), &path).await.1, json!([log]));
 
@@ -480,6 +481,13 @@ async fn a_logged_top_set_can_be_read_and_corrected() {
     assert_eq!(corrected["id"], log["id"]);
     assert_eq!(corrected["weight_kg"], 145.0);
     assert_eq!(get(app.clone(), &path).await.1, json!([corrected]));
+
+    // A harder set leaves shorter dropsets.
+    for (rpe, dropset_reps) in [(8.0, 8), (10.0, 6)] {
+        let long = squat_log(json!({ "reps": 12, "rpe": rpe }));
+        let (_, log) = send_json(app.clone(), Method::PUT, &path, long).await;
+        assert_eq!(log["dropset_reps"], dropset_reps);
+    }
 
     let log_path = format!("/api/top-sets/{}", log["id"]);
     let (status, _) = delete(app.clone(), &log_path).await;

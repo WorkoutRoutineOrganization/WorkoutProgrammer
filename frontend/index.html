@@ -149,7 +149,7 @@
       <option value="medium" selected>Medium volume</option>
       <option value="high">High volume</option>
     </select>
-    <select class="top-set-reps" title="Auto gives singles in heavy weeks, fives in moderate weeks with high volume, triples in other moderate weeks, and no top set in light weeks. Volume top sets are followed by 10% lighter dropsets of the same reps. Max weeks never have a top set.">
+    <select class="top-set-reps" title="Auto gives singles in heavy weeks, fives in moderate weeks with high volume, triples in other moderate weeks, and no top set in light weeks. Volume top sets are followed by dropsets with the same weight and fewer reps. Max weeks never have a top set.">
       <option value="">Top set: auto</option>
       <optgroup label="Heavy, then backoff sets">
         <option value="1">Top set of 1</option>
@@ -180,7 +180,7 @@
       <button type="button" class="remove">Remove</button>
     </div>
     <div class="days"></div>
-    <label class="top-set"><input type="checkbox"> Start with a top set, then lighter sets</label>
+    <label class="top-set"><input type="checkbox"> Start with a top set, then easier sets</label>
   </div>
 </template>
 
@@ -372,6 +372,7 @@
     const effort = percent === null ? "1–3 reps short of failure" : `${percent}% of 1RM`;
     const drop = top_set?.backoff_drop_percent ?? null;
     if (drop === null) return effort;
+    if (drop === 0) return "Same weight as top set, 50–66% of its reps";
     return `${drop}% below top set, ${percent === null ? effort : `about ${effort}`}`;
   }
 
@@ -393,7 +394,7 @@
         : "Not in the list");
       const top = exercise.top_set;
       const isVolume = top?.reps > MAX_HEAVY_REPS;
-      const kind = !top ? "" : isVolume ? ` dropset${exercise.sets === 1 ? "" : "s"}` : " backoff";
+      const kind = !top ? "" : isVolume ? " dropsets" : " backoff";
       const work = body.insertRow();
       work.append(
         element("td", `${exercise.sets} × ${exercise.reps ?? `${flexible.min}–${flexible.max}`}${kind}`),
@@ -402,12 +403,12 @@
       let first = work;
       if (top) {
         first = body.insertRow(work.sectionRowIndex);
-        const weight = element("td", `RPE ${top.rpe} (${10 - top.rpe} reps left), about ${top.percent_of_one_rep_max}% of 1RM`);
+        const weight = element("td", `RPE ${top.rpe} (${10 - top.rpe} rep${top.rpe === 9 ? "" : "s"} left), about ${top.percent_of_one_rep_max}% of 1RM`);
         if (logs) {
           const planned = { week, day: workout.day, exercise: exercise.name };
           const log = logs.find((log) => log.week === week && log.day === workout.day
             && sameName(log.exercise, exercise.name));
-          weight.append(logElement(planned, top.reps, log));
+          weight.append(logElement(planned, top.reps, log, isVolume ? exercise.sets : 0));
         }
         first.append(element("td", `1 × ${top.reps} ${isVolume ? "volume " : ""}top set`), weight);
         name.rowSpan = suggested.rowSpan = 2;
@@ -439,7 +440,8 @@
   const shownLogs = new Map();
 
   // What was lifted for a planned top set, with a button to log or change it.
-  function logElement(planned, plannedReps, log) {
+  // After a volume top set, it also says what its dropsets are.
+  function logElement(planned, plannedReps, log, dropsets) {
     const node = document.createElement("div");
     node.className = "log";
     const show = (log) => {
@@ -455,6 +457,9 @@
       if (log) {
         const done = `Done: ${log.weight_kg} kg × ${log.reps} at RPE ${log.rpe}`;
         node.prepend(element("strong", done), " ");
+        if (dropsets) {
+          node.append(element("div", `Now do ${dropsets} × ${log.dropset_reps} at ${log.weight_kg} kg`));
+        }
       }
     };
     show(log);

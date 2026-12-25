@@ -38,7 +38,7 @@ pub struct WeekSettings {
     pub intensity: Intensity,
     pub volume: Volume,
     /// The reps in this week's top sets, up to [`MAX_TOP_SET_REPS`]. More than five
-    /// makes them volume top sets, followed by dropsets of the same reps. Left out,
+    /// makes them volume top sets, followed by dropsets of fewer reps. Left out,
     /// the intensity and volume choose them, or leave top sets out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_set_reps: Option<u8>,
