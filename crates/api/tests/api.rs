@@ -130,6 +130,29 @@ async fn returns_top_sets_before_the_backoff_sets() {
 }
 
 #[tokio::test]
+async fn returns_volume_top_sets_before_the_dropsets() {
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "moderate", "volume": "high", "top_set_reps": 8 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+    }))
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["weeks"][0]["workouts"][0]["exercises"][0],
+        json!({
+            "name": "Back squat",
+            "rep_range": { "min": 1, "max": 12 },
+            "top_set": { "reps": 8, "rpe": 8, "percent_of_one_rep_max": 78, "backoff_drop_percent": 10 },
+            "sets": 3,
+            "reps": 8,
+            "flexible_reps": null,
+            "percent_of_one_rep_max": 70,
+        })
+    );
+}
+
+#[tokio::test]
 async fn explains_what_is_missing() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "heavy", "volume": "medium" }],

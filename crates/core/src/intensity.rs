@@ -244,16 +244,21 @@ pub fn prescribe(
     }
 }
 
-/// Work where any reps in the range will do. Volume sets the number of sets, and
-/// how many is this project's choice.
+/// The number of sets for building muscle, where each set is close to failure. It
+/// is this project's choice.
+pub(crate) fn hard_sets(volume: Volume) -> u8 {
+    match volume {
+        Volume::Low => 2,
+        Volume::Medium => 3,
+        Volume::High => 4,
+    }
+}
+
+/// Work where any reps in the range will do. Volume sets the number of sets.
 fn by_effort(volume: Volume, reps: RepRange) -> Prescription {
     Prescription {
         top_set: None,
-        sets: match volume {
-            Volume::Low => 2,
-            Volume::Medium => 3,
-            Volume::High => 4,
-        },
+        sets: hard_sets(volume),
         reps: None,
         flexible_reps: Some(reps),
         percent_of_one_rep_max: None,
