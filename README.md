@@ -102,7 +102,7 @@ A week can have a top set of 6 to 12 reps instead, for building muscle. Volume d
 - **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
 - **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
 - **Volume sets the number of dropsets:** 4, 5 or 6 for low, medium and high. The week's intensity and its total reps don't change it.
-- **That number is not a limit.** The page shows it as 4+, 5+ or 6+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself, and extra sets can't be logged yet.
+- **That number is not a limit.** The page shows it as 4+, 5+ or 6+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself. The number done [can be logged](#logging-dropsets).
 - **They are only used when chosen.** Leaving out the top set reps never gives one. Max weeks have no top set.
 - **The exercise's suggested reps apply to the top set.** Curls get at least 8 reps. Exercises that stop at 5 reps or fewer, such as snatches, get a heavy top set and backoff sets instead.
 - **An exercise's own chosen reps are ignored in these weeks.**
@@ -124,6 +124,13 @@ Known limits:
 - **RPE is an estimate.** In one study, summarised [here](https://frontiersin.org/articles/10.3389/fpsyg.2020.565416/full), people had about 2 more reps left than they thought when they called 1 left, and about 5 more when they called 5. Those were long sets, and guesses tend to be better with heavier loads. A 1RM worked out from one log will be rough, and hard sets will say more than easy ones.
 - **Exercises are matched by name.** "Back squat" and "Squat" have separate histories.
 - **Only completed reps can be logged**, so a failed single can't be. Backoff sets can't be logged yet.
+
+### Logging dropsets
+After a volume top set is logged, the number of dropsets done can be logged with it. It is one number, which can go above or below the plan and be corrected at any time. Their weight and reps follow from the top set, so they aren't asked for. This is only in the API for now, not on the page.
+
+- **The planned number is kept with the log**, even if the program is deleted, so that the two can be compared.
+- **Not logged is different from none.** The number is empty until it is logged, and the app never assumes that the planned sets were done.
+- **Correcting the top set keeps the number.** Deleting its log deletes both.
 
 ## Layout
 - `crates/core`: the generator, with no web code
@@ -188,6 +195,12 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 }
 ```
 
-The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. `GET /api/programs/{id}/top-sets` lists a program's logs.
+The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. It also has the `planned_dropsets`, which is `null` if the program has none there, and the `dropsets_done`, which is `null` until logged. `GET /api/programs/{id}/top-sets` lists a program's logs.
+
+`PATCH /api/top-sets/{id}` logs how many dropsets were done after a volume top set, from 0 to 100, and returns the whole log. Send the new total each time, not the change, so that a request sent twice doesn't count twice.
+
+```json
+{ "dropsets_done": 6 }
+```
 
 `GET /api/top-sets?exercise=back squat` lists an exercise's logs from every program, newest first. `GET /api/top-sets/exercises` lists the names that have logs. `DELETE /api/top-sets/{id}` deletes one.
