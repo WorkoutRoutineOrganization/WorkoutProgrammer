@@ -1,4 +1,5 @@
-//! The SQLite file that holds the exercise list and the saved programs.
+//! The SQLite file that holds the exercise list, the saved programs and the
+//! logged top sets.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -7,11 +8,12 @@ use rusqlite::Connection;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
     include_str!("../migrations/004_better_goals.sql"),
+    include_str!("../migrations/005_top_set_logs.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
@@ -36,6 +38,8 @@ impl Database {
     }
 
     fn prepare(mut connection: Connection) -> rusqlite::Result<Self> {
+        // Deleting a program relies on this to keep its logged top sets.
+        connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
         let done: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         for (version, migration) in (1_u32..).zip(MIGRATIONS) {

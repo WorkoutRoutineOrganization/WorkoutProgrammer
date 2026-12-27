@@ -12,7 +12,7 @@
   h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
   h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
   input, select, button { font: inherit; }
-  input[type=text], input[type=number], select { width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; }
+  input[type=text], input[type=number], input[type=date], select { width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; }
   button { padding: .5rem 1rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   button[type=submit] { background: var(--accent); border-color: var(--accent); color: light-dark(#fff, #111); }
   #weeks { list-style: none; margin: 0; padding: 0; }
@@ -36,6 +36,15 @@
   .create { margin-top: 1.5rem; }
   #program details { border-top: 1px solid var(--line); padding: .75rem 0; }
   #program summary { font-weight: 600; }
+  .log { margin-top: .25rem; }
+  .log button, #history button { padding: .25rem .6rem; }
+  dialog { width: min(24rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
+  dialog h2 { margin-top: 0; }
+  #log-form { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  #log-form .wide { grid-column: 1 / -1; }
+  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+  #history-details { margin-top: 1.5rem; }
+  #history { margin-top: .75rem; overflow-x: auto; }
   #new-details { margin-top: 1.5rem; }
   summary { cursor: pointer; }
   #new-exercise { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: .75rem; }
@@ -77,6 +86,29 @@
 <p id="save-error" class="error" role="alert"></p>
 <p id="save-status" role="status"></p>
 <section id="program" aria-live="polite"></section>
+
+<details id="history-details" hidden>
+  <summary>Logged top sets</summary>
+  <label>Exercise <select id="history-exercise"></select></label>
+  <p id="history-error" class="error" role="alert"></p>
+  <div id="history"></div>
+</details>
+
+<dialog id="log-dialog" aria-labelledby="log-title">
+  <h2 id="log-title"></h2>
+  <form id="log-form">
+    <label class="wide">Date <input type="date" id="log-date" required></label>
+    <label class="wide">Weight in kg <input type="number" id="log-weight" min="0.01" max="1000" step="any" required></label>
+    <label>Reps done <input type="number" id="log-reps" min="1" max="100" required></label>
+    <label>RPE <input type="number" id="log-rpe" min="1" max="10" step="0.5" required></label>
+    <div class="wide">RPE 10 means no reps left, 9 means one left, 8 means two left.</div>
+    <p id="log-error" class="error wide" role="alert" hidden></p>
+    <div class="buttons wide">
+      <button type="submit" id="log-save">Save</button>
+      <button type="button" id="log-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 
 <details id="new-details">
   <summary>Add an exercise to the list</summary>
@@ -259,6 +291,7 @@
     $("manage-form").hidden = true;
     $("program-name").hidden = true;
     $("program").replaceChildren();
+    shownLogs.clear();
   }
 
   function showUnsaved(program, settings) {
@@ -266,15 +299,18 @@
     unsavedSettings = settings;
     $("save-form").hidden = false;
     showWeeks(program);
+    const hasTopSets = program.weeks.some((week) =>
+      week.workouts.some((workout) => workout.exercises.some((exercise) => exercise.top_set)));
+    if (hasTopSets) $("save-status").textContent = "Save the program to log its top sets.";
   }
 
-  function showSaved(saved) {
+  function showSaved(saved, logs) {
     clearProgram();
     openId = saved.id;
     showName(saved.name);
     $("program-name").hidden = false;
     $("manage-form").hidden = false;
-    showWeeks(saved.program);
+    showWeeks(saved.program, logs);
   }
 
   function showName(name) {
@@ -304,13 +340,15 @@
     }
   }
 
-  function showWeeks(program) {
+  // Shows a program's weeks. Its top sets can be logged when it is saved, which
+  // is when its logs are given.
+  function showWeeks(program, logs) {
     $("program").replaceChildren(...program.weeks.map((week, index) => {
       const details = document.createElement("details");
       details.open = index === 0;
       details.append(
         element("summary", `Week ${index + 1}: ${week.intensity.replace("_plus", "+")} intensity, ${week.volume} volume`),
-        ...week.workouts.flatMap(workoutElements),
+        ...week.workouts.flatMap((workout) => workoutElements(workout, index + 1, logs)),
       );
       return details;
     }));
@@ -324,7 +362,7 @@
     return `${drop}% below top set, ${percent === null ? effort : `about ${effort}`}`;
   }
 
-  function workoutElements(workout) {
+  function workoutElements(workout, week, logs) {
     const table = document.createElement("table");
     const header = table.createTHead().insertRow();
     header.append(...["Exercise", "Sets × reps", "Weight", "Suggested reps"].map((title) => {
@@ -349,16 +387,159 @@
       let first = work;
       if (top) {
         first = body.insertRow(work.sectionRowIndex);
-        first.append(
-          element("td", `1 × ${top.reps} top set`),
-          element("td", `RPE ${top.rpe} (${10 - top.rpe} reps left), about ${top.percent_of_one_rep_max}% of 1RM`),
-        );
+        const weight = element("td", `RPE ${top.rpe} (${10 - top.rpe} reps left), about ${top.percent_of_one_rep_max}% of 1RM`);
+        if (logs) {
+          const planned = { week, day: workout.day, exercise: exercise.name };
+          const log = logs.find((log) => log.week === week && log.day === workout.day
+            && sameName(log.exercise, exercise.name));
+          weight.append(logElement(planned, top.reps, log));
+        }
+        first.append(element("td", `1 × ${top.reps} top set`), weight);
         name.rowSpan = suggested.rowSpan = 2;
       }
       first.prepend(name);
       first.append(suggested);
     }
     return [element("h3", capitalize(workout.day)), table];
+  }
+
+  // Compares names like the server does.
+  function sameName(a, b) {
+    const lookup = (name) => name.trim().split(/\s+/).join(" ").toLowerCase();
+    return lookup(a) === lookup(b);
+  }
+
+  // Dates without a time are read as UTC, so show them as UTC too.
+  function showDate(date) {
+    return new Date(date).toLocaleDateString(undefined, { timeZone: "UTC" });
+  }
+
+  function today() {
+    const now = new Date();
+    const pad = (number) => String(number).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  // For each log on the page's program, by id, a function that clears it.
+  const shownLogs = new Map();
+
+  // What was lifted for a planned top set, with a button to log or change it.
+  function logElement(planned, plannedReps, log) {
+    const node = document.createElement("div");
+    node.className = "log";
+    const show = (log) => {
+      if (log) shownLogs.set(log.id, () => show());
+      const button = element("button", log ? "Edit" : "Log top set");
+      button.type = "button";
+      button.ariaLabel = `${log ? "Edit" : "Log"} top set, ${planned.exercise}, week ${planned.week} ${capitalize(planned.day)}`;
+      button.addEventListener("click", () => openLog(planned, plannedReps, log, (saved) => {
+        show(saved);
+        node.querySelector("button").focus();
+      }));
+      node.replaceChildren(button);
+      if (log) {
+        const done = `Done: ${log.weight_kg} kg × ${log.reps} at RPE ${log.rpe}`;
+        node.prepend(element("strong", done), " ");
+      }
+    };
+    show(log);
+    return node;
+  }
+
+  // The top set in the open dialog: its program, place in it, and what to do with
+  // the log once it is saved.
+  let logging = null;
+
+  function openLog(planned, plannedReps, log, onSaved) {
+    logging = { programId: openId, planned, onSaved };
+    $("log-title").textContent = `${planned.exercise}, week ${planned.week} ${capitalize(planned.day)}`;
+    $("log-date").value = log?.performed_on ?? today();
+    $("log-weight").value = log?.weight_kg ?? "";
+    $("log-reps").value = log?.reps ?? plannedReps;
+    $("log-rpe").value = log?.rpe ?? "";
+    showLogError("");
+    $("log-dialog").showModal();
+    $("log-weight").focus();
+  }
+
+  function showLogError(message) {
+    $("log-error").textContent = message;
+    $("log-error").hidden = message === "";
+  }
+
+  // Lists the exercises that have logged top sets, and shows the selected one's.
+  async function listLogged() {
+    $("history-error").textContent = "";
+    try {
+      const response = await fetch("/api/top-sets/exercises");
+      const names = await response.json();
+      if (!response.ok) {
+        $("history-error").textContent = names.error;
+        return;
+      }
+      const selected = $("history-exercise").value;
+      $("history-exercise").replaceChildren(...names.map((name) => element("option", name)));
+      if (names.includes(selected)) $("history-exercise").value = selected;
+      $("history-details").hidden = names.length === 0;
+      if (names.length > 0) await showHistory();
+    } catch {
+      $("history-error").textContent = SERVER_LOST;
+    }
+  }
+
+  async function showHistory() {
+    const exercise = $("history-exercise").value;
+    $("history-error").textContent = "";
+    try {
+      const response = await fetch(`/api/top-sets?exercise=${encodeURIComponent(exercise)}`);
+      const logs = await response.json();
+      // Another exercise may have been selected in the meantime.
+      if (exercise !== $("history-exercise").value) return;
+      if (!response.ok) {
+        $("history-error").textContent = logs.error;
+        return;
+      }
+      const table = document.createElement("table");
+      table.createTHead().insertRow().append(...["Date", "Top set", "Program", ""].map((title) => {
+        const cell = element("th", title);
+        cell.scope = "col";
+        return cell;
+      }));
+      const body = table.createTBody();
+      for (const log of logs) {
+        const remove = element("button", "Delete");
+        remove.ariaLabel = `Delete the top set from ${showDate(log.performed_on)}`;
+        remove.addEventListener("click", () => deleteLog(log));
+        const action = document.createElement("td");
+        action.append(remove);
+        body.insertRow().append(
+          element("td", showDate(log.performed_on)),
+          element("td", `${log.weight_kg} kg × ${log.reps} at RPE ${log.rpe}`),
+          element("td", log.program_name === null ? "Deleted program" : `${log.program_name}, week ${log.week}`),
+          action,
+        );
+      }
+      $("history").replaceChildren(table);
+    } catch {
+      $("history-error").textContent = SERVER_LOST;
+    }
+  }
+
+  async function deleteLog(log) {
+    const set = `${log.exercise}, ${log.weight_kg} kg × ${log.reps} from ${showDate(log.performed_on)}`;
+    if (!confirm(`Delete ${set}? This can't be undone.`)) return;
+    try {
+      const response = await fetch(`/api/top-sets/${log.id}`, { method: "DELETE" });
+      if (!response.ok) {
+        $("history-error").textContent = (await response.json()).error;
+        return;
+      }
+      // Its top set can be logged again if its program is on the page.
+      shownLogs.get(log.id)?.();
+      await listLogged();
+    } catch {
+      $("history-error").textContent = SERVER_LOST;
+    }
   }
 
   function postJson(path, body) {
@@ -429,15 +610,45 @@
     event.preventDefault();
     $("open-error").textContent = "";
     try {
-      const response = await fetch(`/api/programs/${$("saved").value}`);
-      const body = await response.json();
-      if (response.ok) {
-        fillForm(body.settings);
-        showSaved(body);
+      const path = `/api/programs/${$("saved").value}`;
+      const responses = await Promise.all([fetch(path), fetch(`${path}/top-sets`)]);
+      const [saved, logs] = await Promise.all(responses.map((response) => response.json()));
+      const failed = responses.findIndex((response) => !response.ok);
+      if (failed === -1) {
+        fillForm(saved.settings);
+        showSaved(saved, logs);
         $("program-name").scrollIntoView();
-      } else $("open-error").textContent = body.error;
+      } else $("open-error").textContent = [saved, logs][failed].error;
     } catch {
       $("open-error").textContent = SERVER_LOST;
+    }
+  });
+
+  $("history-exercise").addEventListener("change", showHistory);
+  $("log-cancel").addEventListener("click", () => $("log-dialog").close());
+
+  $("log-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const { programId, planned, onSaved } = logging;
+    showLogError("");
+    $("log-save").disabled = true;
+    try {
+      const { ok, body } = await sendJson("PUT", `/api/programs/${programId}/top-sets`, {
+        ...planned,
+        performed_on: $("log-date").value,
+        weight_kg: Number($("log-weight").value),
+        reps: Number($("log-reps").value),
+        rpe: Number($("log-rpe").value),
+      });
+      if (ok) {
+        $("log-dialog").close();
+        onSaved(body);
+        await listLogged();
+      } else showLogError(body.error);
+    } catch {
+      showLogError(SERVER_LOST);
+    } finally {
+      $("log-save").disabled = false;
     }
   });
 
@@ -451,7 +662,7 @@
       if (ok) {
         // Another program may have been created or opened in the meantime.
         if (settings === unsavedSettings) {
-          showSaved(body);
+          showSaved(body, []);
           $("save-status").textContent = "Saved.";
         }
         $("save-name").value = "";
@@ -494,12 +705,13 @@
         showName(body.name);
         $("save-status").textContent = "Renamed.";
       }
+      await listLogged();
     });
   });
 
   $("delete").addEventListener("click", () => {
     const name = $("program-name").textContent;
-    if (!confirm(`Delete ${name}? This can't be undone.`)) return;
+    if (!confirm(`Delete ${name}? This can't be undone. Its logged top sets are kept.`)) return;
     changeOpenProgram(async (id) => {
       const response = await fetch(`/api/programs/${id}`, { method: "DELETE" });
       if (!response.ok) return (await response.json()).error;
@@ -507,6 +719,7 @@
         clearProgram();
         $("save-status").textContent = `Deleted ${name}.`;
       }
+      await listLogged();
     });
   });
 
@@ -527,6 +740,7 @@
   addExercise();
   suggestNames("");
   listSaved();
+  listLogged();
 </script>
 </body>
 </html>

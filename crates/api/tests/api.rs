@@ -402,3 +402,145 @@ async fn a_deleted_program_is_gone_and_its_id_is_not_reused() {
     let ids: Vec<&Value> = list.as_array().unwrap().iter().map(|p| &p["id"]).collect();
     assert_eq!(ids, [&again["id"], &kept["id"]]);
 }
+
+/// Saves a one-week program with a top set for back squats on Monday, and
+/// returns the path of its logged top sets.
+async fn save_with_top_set(app: Router, name: &str) -> String {
+    let settings = json!({
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+        "exercises": [
+            { "name": "Back squat", "days": ["monday"], "top_set": true },
+            { "name": "Snatch", "days": ["monday"] },
+        ],
+    });
+    let new = json!({ "name": name, "settings": settings });
+    let (status, saved) = post(app, "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED);
+    format!("/api/programs/{}/top-sets", saved["id"])
+}
+
+/// A log of the top set from [`save_with_top_set`], with some fields replaced.
+fn squat_log(changes: Value) -> Value {
+    let mut log = json!({
+        "week": 1,
+        "day": "monday",
+        "exercise": "Back squat",
+        "performed_on": "2026-12-21",
+        "weight_kg": 142.5,
+        "reps": 1,
+        "rpe": 8.5,
+    });
+    for (field, value) in changes.as_object().unwrap() {
+        log[field] = value.clone();
+    }
+    log
+}
+
+#[tokio::test]
+async fn a_logged_top_set_can_be_read_and_corrected() {
+    let app = new_app();
+    let path = save_with_top_set(app.clone(), "Peak").await;
+    let (_, logs) = get(app.clone(), &path).await;
+    assert_eq!(logs, json!([]));
+
+    let (status, log) = send_json(app.clone(), Method::PUT, &path, squat_log(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected = squat_log(json!({}));
+    expected["id"] = log["id"].clone();
+    expected["program_id"] = log["program_id"].clone();
+    expected["program_name"] = json!("Peak");
+    assert_eq!(log, expected);
+    assert_eq!(get(app.clone(), &path).await.1, json!([log]));
+
+    let correction = squat_log(json!({ "exercise": "back SQUAT", "weight_kg": 145.0, "reps": 2 }));
+    let (_, corrected) = send_json(app.clone(), Method::PUT, &path, correction).await;
+    assert_eq!(corrected["id"], log["id"]);
+    assert_eq!(corrected["weight_kg"], 145.0);
+    assert_eq!(get(app.clone(), &path).await.1, json!([corrected]));
+
+    let log_path = format!("/api/top-sets/{}", log["id"]);
+    let (status, _) = delete(app.clone(), &log_path).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = delete(app.clone(), &log_path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body["error"].is_string());
+    assert_eq!(get(app, &path).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn an_exercises_top_sets_outlive_their_programs() {
+    let app = new_app();
+    let mut paths = Vec::new();
+    for (name, date) in [
+        ("Late", "2026-12-21"),
+        ("Early", "2026-11-02"),
+        ("Middle", "2026-12-01"),
+    ] {
+        let path = save_with_top_set(app.clone(), name).await;
+        let log = squat_log(json!({ "performed_on": date }));
+        let (status, _) = send_json(app.clone(), Method::PUT, &path, log).await;
+        assert_eq!(status, StatusCode::OK);
+        paths.push(path);
+    }
+    // Two deleted programs can have logs for the same week, day and exercise.
+    for path in &paths[1..] {
+        let (status, _) = delete(app.clone(), path.strip_suffix("/top-sets").unwrap()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let late = paths[0].strip_suffix("/top-sets").unwrap();
+    rename(app.clone(), late, "Renamed").await;
+
+    let (status, logs) = get(app.clone(), "/api/top-sets?exercise=back%20SQUAT").await;
+    assert_eq!(status, StatusCode::OK);
+    let found: Vec<_> = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|log| (log["performed_on"].clone(), log["program_name"].clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (json!("2026-12-21"), json!("Renamed")),
+            (json!("2026-12-01"), Value::Null),
+            (json!("2026-11-02"), Value::Null),
+        ]
+    );
+    let (_, names) = get(app, "/api/top-sets/exercises").await;
+    assert_eq!(names, json!(["Back squat"]));
+}
+
+#[tokio::test]
+async fn explains_why_a_top_set_was_not_logged() {
+    let app = new_app();
+    let path = save_with_top_set(app.clone(), "Peak").await;
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let missing = StatusCode::NOT_FOUND;
+    let cases = [
+        (json!({ "weight_kg": 0 }), invalid),
+        (json!({ "weight_kg": 1425 }), invalid),
+        (json!({ "reps": 0 }), invalid),
+        (json!({ "rpe": 8.3 }), invalid),
+        (json!({ "rpe": 10.5 }), invalid),
+        (json!({ "rpe": null }), invalid),
+        (json!({ "performed_on": "2026-02-30" }), invalid),
+        (json!({ "performed_on": "yesterday" }), invalid),
+        (json!({ "performed_on": "now" }), invalid),
+        (json!({ "performed_on": "9999-12-21" }), invalid),
+        (json!({ "week": 0 }), missing),
+        (json!({ "week": 2 }), missing),
+        (json!({ "day": "tuesday" }), missing),
+        // This one is in the program, but without a top set.
+        (json!({ "exercise": "Snatch" }), missing),
+    ];
+    for (changes, expected) in cases {
+        let log = squat_log(changes.clone());
+        let (status, body) = send_json(app.clone(), Method::PUT, &path, log).await;
+        assert_eq!(status, expected, "{changes}: {body}");
+        assert!(body["error"].is_string());
+    }
+    let unknown = "/api/programs/99/top-sets";
+    let (status, _) = send_json(app.clone(), Method::PUT, unknown, squat_log(json!({}))).await;
+    assert_eq!(status, missing);
+    assert_eq!(get(app, &path).await.1, json!([]));
+}
