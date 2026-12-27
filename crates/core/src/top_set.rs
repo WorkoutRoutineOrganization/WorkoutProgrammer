@@ -38,43 +38,29 @@ pub struct TopSet {
     pub backoff_drop_percent: Option<u8>,
 }
 
-/// The reps for a week's top sets when the user didn't choose them: singles in
-/// heavy weeks, and fives or triples in moderate weeks. Light weeks have no top
-/// set, so that they stay easy.
+/// The reps in a week's top sets for exercises without chosen ones: singles in heavy
+/// weeks, and fives or triples in moderate weeks.
+///
+/// `None` means the week has no top sets at all. Light weeks stay easy without one,
+/// and all sets in Max weeks are already singles heavier than one.
 fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
     match (intensity, volume) {
-        (Intensity::Max | Intensity::HeavyPlus | Intensity::Heavy, _) => Some(1),
+        (Intensity::HeavyPlus | Intensity::Heavy, _) => Some(1),
         (Intensity::ModeratePlus | Intensity::Moderate, Volume::High) => Some(5),
         (Intensity::ModeratePlus | Intensity::Moderate, _) => Some(3),
-        (Intensity::LightPlus | Intensity::Light, _) => None,
+        (Intensity::Max | Intensity::LightPlus | Intensity::Light, _) => None,
     }
 }
 
-/// Whether the user chose a volume top set.
-fn is_volume(chosen_reps: Option<u8>) -> bool {
-    chosen_reps.is_some_and(|reps| reps > MAX_HEAVY_REPS)
-}
-
-/// Whether the exercise's suggested reps allow the kind of top set that was chosen.
-pub(crate) fn suits(rep_range: RepRange, chosen_reps: Option<u8>) -> bool {
-    let most_reps = if is_volume(chosen_reps) {
-        MAX_TOP_SET_REPS
-    } else {
-        MAX_HEAVY_REPS
-    };
-    rep_range.min() <= most_reps
-}
-
-/// Puts a top set before the sets in `work`, which become its backoff sets. The
-/// reps are moved into `rep_range`. Without a suitable top set, `work` stays as it is.
+/// Puts a top set before the sets in `work`, which become its backoff sets. In weeks
+/// without top sets, `work` stays as it is, even if the reps are chosen.
+///
+/// The week's usual reps are moved into `rep_range`. Chosen reps should already be
+/// within it.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
-/// fewer backoff sets, but at least one. Light weeks only have a top set when its
-/// reps are chosen. Max weeks never do, because all their sets are already singles
-/// heavier than one.
-///
-/// A volume top set replaces `work` with [`volume_sets`], unless the exercise's
-/// reps are too low for one.
+/// fewer backoff sets, but at least one. A volume top set replaces `work` with
+/// [`volume_sets`] instead.
 pub(crate) fn add_top_set(
     work: Prescription,
     intensity: Intensity,
@@ -82,12 +68,10 @@ pub(crate) fn add_top_set(
     rep_range: Option<RepRange>,
     chosen_reps: Option<u8>,
 ) -> Prescription {
-    if intensity == Intensity::Max || rep_range.is_some_and(|range| !suits(range, chosen_reps)) {
-        return work;
-    }
-    let Some(mut reps) = chosen_reps.or_else(|| usual_reps(intensity, volume)) else {
+    let Some(usual_reps) = usual_reps(intensity, volume) else {
         return work;
     };
+    let mut reps = chosen_reps.unwrap_or(usual_reps);
     if let Some(range) = rep_range {
         reps = reps.clamp(range.min(), range.max());
     }
@@ -182,6 +166,9 @@ mod tests {
 
     const VOLUMES: [Volume; 3] = [Volume::Low, Volume::Medium, Volume::High];
 
+    const WITHOUT_TOP_SETS: [Intensity; 3] =
+        [Intensity::Max, Intensity::LightPlus, Intensity::Light];
+
     fn range(min: u8, max: u8) -> Option<RepRange> {
         Some(RepRange::new(min, max).unwrap())
     }
@@ -270,26 +257,8 @@ mod tests {
             work.top_set.unwrap().reps
         };
         assert_eq!(reps(range(1, 3), None), 3);
-        assert_eq!(reps(range(4, 8), Some(1)), 4);
+        assert_eq!(reps(range(4, 8), None), 5);
         assert_eq!(reps(range(1, 12), Some(2)), 2);
-        // Snatches are too short for a volume top set, so they get a heavy one.
-        assert_eq!(reps(range(1, 3), Some(8)), 3);
-        assert_eq!(reps(range(8, 20), Some(6)), 8);
-    }
-
-    #[test]
-    fn the_kind_of_top_set_must_suit_the_exercise() {
-        let suits = |min, max, reps| suits(RepRange::new(min, max).unwrap(), reps);
-        assert!(suits(5, 8, None));
-        assert!(!suits(6, 8, None));
-        assert!(!suits(8, 20, Some(5)));
-        assert!(suits(8, 20, Some(6)));
-        assert!(suits(12, 20, Some(6)));
-        assert!(!suits(13, 20, Some(12)));
-
-        let curls = prescribe(Intensity::Moderate, Volume::High, range(8, 20), None);
-        let with_heavy = with_top_set(Intensity::Moderate, Volume::High, range(8, 20), Some(5));
-        assert_eq!(with_heavy, curls);
     }
 
     #[test]
@@ -316,7 +285,7 @@ mod tests {
     #[test]
     fn volume_alone_sets_the_number_of_dropsets() {
         for intensity in Intensity::ALL {
-            if intensity == Intensity::Max {
+            if WITHOUT_TOP_SETS.contains(&intensity) {
                 continue;
             }
             for reps in 6..=MAX_TOP_SET_REPS {
@@ -349,7 +318,7 @@ mod tests {
                 for reps in 1..=MAX_HEAVY_REPS {
                     let work = with_top_set(intensity, volume, None, Some(reps));
                     let Some(top_set) = work.top_set else {
-                        assert_eq!(intensity, Intensity::Max);
+                        assert!(WITHOUT_TOP_SETS.contains(&intensity));
                         continue;
                     };
                     assert!(top_set.backoff_drop_percent.unwrap() >= 5, "{work:?}");
@@ -360,16 +329,16 @@ mod tests {
     }
 
     #[test]
-    fn max_weeks_have_no_top_set() {
-        for volume in VOLUMES {
-            assert_eq!(
-                with_top_set(Intensity::Max, volume, None, Some(5)),
-                prescribe(Intensity::Max, volume, None, None)
-            );
-            assert_eq!(
-                with_top_set(Intensity::Max, volume, None, Some(8)),
-                prescribe(Intensity::Max, volume, None, None)
-            );
+    fn light_and_max_weeks_have_no_top_set() {
+        for intensity in WITHOUT_TOP_SETS {
+            for volume in VOLUMES {
+                for reps in [None, Some(5), Some(8)] {
+                    assert_eq!(
+                        with_top_set(intensity, volume, None, reps),
+                        prescribe(intensity, volume, None, None)
+                    );
+                }
+            }
         }
     }
 }
