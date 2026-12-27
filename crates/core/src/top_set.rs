@@ -13,7 +13,7 @@ use crate::rep_range::RepRange;
 pub const MAX_TOP_SET_REPS: u8 = MAX_CHOSEN_REPS;
 
 /// The most reps in a heavy top set. Longer ones are volume top sets.
-pub(crate) const MAX_HEAVY_REPS: u8 = 5;
+pub const MAX_HEAVY_REPS: u8 = 5;
 
 /// How many more reps should be possible after a heavy top set. Its RPE is ten minus
 /// this.

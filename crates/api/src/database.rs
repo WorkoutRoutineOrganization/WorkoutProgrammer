@@ -8,12 +8,13 @@ use rusqlite::Connection;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
     include_str!("../migrations/004_better_goals.sql"),
     include_str!("../migrations/005_top_set_logs.sql"),
+    include_str!("../migrations/006_dropsets.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
@@ -136,5 +137,41 @@ mod tests {
                 ("Old squat".to_owned(), Goal::GeneralStrength, 3, 6),
             ]
         );
+    }
+
+    #[test]
+    fn older_logs_get_the_dropsets_their_program_planned() {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..5] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                r#"INSERT INTO programs (id, name, lookup_name, settings, program) VALUES
+                     (1, 'Base', 'base', '{}', '{"weeks": [{"workouts": []}, {"workouts": [
+                         {"day": "monday", "exercises": [
+                             {"name": "Bench press", "sets": 3, "top_set": null},
+                             {"name": "Back squat", "sets": 6, "top_set": {"reps": 8}},
+                             {"name": "Deadlift", "sets": 4, "top_set": {"reps": 5}}
+                         ]}
+                     ]}]}');
+                 INSERT INTO top_set_logs
+                     (program_id, week, day, exercise, lookup_name, performed_on, weight_kg, reps, rpe)
+                 VALUES
+                     (1, 2, 'monday', 'Back squat', 'back squat', '2026-12-26', 100, 8, 9),
+                     (1, 2, 'monday', 'Deadlift', 'deadlift', '2026-12-26', 150, 5, 8),
+                     (NULL, 2, 'monday', 'Back squat', 'back squat', '2026-12-01', 95, 8, 9);
+                 PRAGMA user_version = 5;"#,
+            )
+            .unwrap();
+
+        let database = Database::prepare(connection).unwrap();
+
+        let planned = |exercise| -> Vec<_> {
+            let logs = database.exercise_top_sets(exercise).unwrap();
+            logs.iter().map(|log| log.planned_dropsets).collect()
+        };
+        assert_eq!(planned("back squat"), [Some(6), None]);
+        assert_eq!(planned("deadlift"), [None]);
     }
 }

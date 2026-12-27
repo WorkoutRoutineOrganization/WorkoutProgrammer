@@ -9,7 +9,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
@@ -18,7 +18,7 @@ use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 pub use database::Database;
 pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
-pub use top_sets::{LogError, MAX_WEIGHT_KG, NewTopSetLog, TopSetLog};
+pub use top_sets::{DropsetsDone, LogError, MAX_DROPSETS, MAX_WEIGHT_KG, NewTopSetLog, TopSetLog};
 
 const PAGE: &str = include_str!("../../../frontend/index.html");
 
@@ -40,7 +40,10 @@ pub fn app(database: Database) -> Router {
         )
         .route("/api/top-sets", get(list_exercise_top_sets))
         .route("/api/top-sets/exercises", get(list_logged_exercises))
-        .route("/api/top-sets/{id}", delete(delete_top_set_log))
+        .route(
+            "/api/top-sets/{id}",
+            patch(log_dropsets).delete(delete_top_set_log),
+        )
         .with_state(database)
 }
 
@@ -154,6 +157,17 @@ async fn list_logged_exercises(
     Ok(Json(names))
 }
 
+async fn log_dropsets(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    done: Result<Json<DropsetsDone>, JsonRejection>,
+) -> Result<Json<TopSetLog>, ApiError> {
+    let Path(id) = id?;
+    let Json(done) = done?;
+    let log = run_blocking(move || Ok(database.log_dropsets(id, &done)?)).await?;
+    Ok(Json(log))
+}
+
 async fn delete_top_set_log(
     State(database): State<Database>,
     id: Result<Path<i64>, PathRejection>,
@@ -162,10 +176,7 @@ async fn delete_top_set_log(
     if run_blocking(move || Ok(database.delete_top_set_log(id)?)).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err(ApiError {
-            status: StatusCode::NOT_FOUND,
-            message: "That log doesn't exist. It may have been deleted.".to_owned(),
-        })
+        Err(LogError::NoLog.into())
     }
 }
 
@@ -273,12 +284,14 @@ impl From<LogError> for ApiError {
         let status = match error {
             LogError::Database(error) => return error.into(),
             LogError::NoProgram => return Self::no_program(),
-            LogError::NoTopSet => StatusCode::NOT_FOUND,
+            LogError::NoTopSet | LogError::NoLog => StatusCode::NOT_FOUND,
             LogError::InvalidDate
             | LogError::FutureDate
             | LogError::InvalidWeight
             | LogError::InvalidReps
-            | LogError::InvalidRpe => StatusCode::UNPROCESSABLE_ENTITY,
+            | LogError::InvalidRpe
+            | LogError::NoDropsets
+            | LogError::InvalidDropsets => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {
             status,

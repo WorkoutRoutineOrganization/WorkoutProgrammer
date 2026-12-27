@@ -6,12 +6,16 @@ use std::fmt;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use workout_core::{Day, MAX_REPS, dropset_reps};
+use workout_core::{Day, MAX_HEAVY_REPS, MAX_REPS, dropset_reps};
 
 use crate::database::{Database, clean_name, invalid_column, lookup_name};
 
 /// The heaviest weight that can be logged. It only catches typing mistakes.
 pub const MAX_WEIGHT_KG: f64 = 1000.0;
+
+/// The most dropsets that can be logged. It only catches typing mistakes, because
+/// doing more than planned is fine.
+pub const MAX_DROPSETS: u8 = 100;
 
 /// A top set that was done. It replaces an earlier log of the same planned top set.
 #[derive(Debug, Clone, Deserialize)]
@@ -25,6 +29,12 @@ pub struct NewTopSetLog {
     pub weight_kg: f64,
     pub reps: u8,
     pub rpe: f64,
+}
+
+/// How many dropsets have been done so far after a logged volume top set.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DropsetsDone {
+    pub dropsets_done: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -42,6 +52,10 @@ pub struct TopSetLog {
     pub rpe: f64,
     /// The reps in each dropset, if this was a volume top set.
     pub dropset_reps: u8,
+    /// How many dropsets the program prescribed, or `None` if it had none here.
+    pub planned_dropsets: Option<u8>,
+    /// `None` until it is logged, which isn't the same as doing none.
+    pub dropsets_done: Option<u8>,
 }
 
 #[derive(Debug)]
@@ -53,6 +67,9 @@ pub enum LogError {
     InvalidWeight,
     InvalidReps,
     InvalidRpe,
+    NoLog,
+    NoDropsets,
+    InvalidDropsets,
     Database(rusqlite::Error),
 }
 
@@ -71,6 +88,9 @@ impl fmt::Display for LogError {
             ),
             Self::InvalidReps => write!(f, "Reps must be from 1 to {MAX_REPS}."),
             Self::InvalidRpe => write!(f, "RPE must be from 1 to 10, in steps of 0.5."),
+            Self::NoLog => write!(f, "That log doesn't exist. It may have been deleted."),
+            Self::NoDropsets => write!(f, "The program has no dropsets after that top set."),
+            Self::InvalidDropsets => write!(f, "Dropsets must be from 0 to {MAX_DROPSETS}."),
             Self::Database(error) => error.fmt(f),
         }
     }
@@ -85,11 +105,13 @@ impl From<rusqlite::Error> for LogError {
 }
 
 const SELECT_LOGS: &str = "SELECT l.id, l.program_id, p.name, l.week, l.day, l.exercise,
-            l.performed_on, l.weight_kg, l.reps, l.rpe
+            l.performed_on, l.weight_kg, l.reps, l.rpe,
+            l.planned_dropsets, l.dropsets_done
      FROM top_set_logs AS l LEFT JOIN programs AS p ON p.id = l.program_id";
 
 impl Database {
     /// Logs one of a saved program's top sets, replacing its earlier log if any.
+    /// The dropsets already logged after it stay.
     pub fn log_top_set(&self, program_id: i64, new: &NewTopSetLog) -> Result<TopSetLog, LogError> {
         if !(new.weight_kg > 0.0 && new.weight_kg <= MAX_WEIGHT_KG) {
             return Err(LogError::InvalidWeight);
@@ -125,19 +147,19 @@ impl Database {
             .optional()?
             .ok_or(LogError::NoProgram)?;
         let program = serde_json::from_str(&program).map_err(|error| invalid_column(0, error))?;
-        if !has_top_set(&program, new) {
-            return Err(LogError::NoTopSet);
-        }
+        let planned = planned_exercise(&program, new).ok_or(LogError::NoTopSet)?;
 
         let id: i64 = connection.query_row(
             "INSERT INTO top_set_logs
-                 (program_id, week, day, exercise, lookup_name, performed_on, weight_kg, reps, rpe)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 (program_id, week, day, exercise, lookup_name, performed_on, weight_kg, reps, rpe,
+                  planned_dropsets)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (program_id, week, day, lookup_name) DO UPDATE SET
                  performed_on = excluded.performed_on,
                  weight_kg = excluded.weight_kg,
                  reps = excluded.reps,
-                 rpe = excluded.rpe
+                 rpe = excluded.rpe,
+                 planned_dropsets = excluded.planned_dropsets
              RETURNING id",
             params![
                 program_id,
@@ -149,10 +171,33 @@ impl Database {
                 new.weight_kg,
                 new.reps,
                 new.rpe,
+                planned_dropsets(&planned),
             ],
             |row| row.get(0),
         )?;
         Ok(connection.query_row(&format!("{SELECT_LOGS} WHERE l.id = ?1"), [id], read_log)?)
+    }
+
+    /// Sets how many dropsets were done after a logged volume top set. It takes the
+    /// new total and not a change to it, so sending it twice does no harm.
+    pub fn log_dropsets(&self, id: i64, done: &DropsetsDone) -> Result<TopSetLog, LogError> {
+        if done.dropsets_done > MAX_DROPSETS {
+            return Err(LogError::InvalidDropsets);
+        }
+        let connection = self.connection();
+        let mut log = connection
+            .query_row(&format!("{SELECT_LOGS} WHERE l.id = ?1"), [id], read_log)
+            .optional()?
+            .ok_or(LogError::NoLog)?;
+        if log.planned_dropsets.is_none() {
+            return Err(LogError::NoDropsets);
+        }
+        connection.execute(
+            "UPDATE top_set_logs SET dropsets_done = ?2 WHERE id = ?1",
+            params![id, done.dropsets_done],
+        )?;
+        log.dropsets_done = Some(done.dropsets_done);
+        Ok(log)
     }
 
     /// Lists the logged top sets of one saved program.
@@ -195,24 +240,29 @@ impl Database {
     }
 }
 
-/// Whether the saved program planned the top set in `log`. Reads the program as
-/// plain JSON, because older ones may not fit today's types.
-fn has_top_set(program: &Value, log: &NewTopSetLog) -> bool {
+/// The exercise in the saved program whose planned top set is the one in `log`.
+/// Reads the program as plain JSON, because older ones may not fit today's types.
+fn planned_exercise(program: &Value, log: &NewTopSetLog) -> Option<Value> {
     let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let Some(week) = log.week.checked_sub(1) else {
-        return false;
-    };
+    let week = log.week.checked_sub(1)?;
     let name = lookup_name(&log.exercise);
     items(&program["weeks"][week]["workouts"])
         .iter()
         .filter(|workout| Day::deserialize(&workout["day"]).is_ok_and(|day| day == log.day))
         .flat_map(|workout| items(&workout["exercises"]))
-        .any(|exercise| {
+        .find(|exercise| {
             exercise["top_set"].is_object()
                 && exercise["name"]
                     .as_str()
                     .is_some_and(|planned| lookup_name(planned) == name)
         })
+}
+
+/// How many dropsets follow an exercise's top set, or `None` if it isn't a volume one.
+fn planned_dropsets(exercise: &Value) -> Option<u8> {
+    let number = |value: &Value| u8::deserialize(value).ok();
+    let reps = number(&exercise["top_set"]["reps"])?;
+    number(&exercise["sets"]).filter(|_| reps > MAX_HEAVY_REPS)
 }
 
 /// The day as it is written in JSON, such as `monday`.
@@ -240,5 +290,7 @@ fn read_log(row: &Row<'_>) -> rusqlite::Result<TopSetLog> {
         reps,
         rpe,
         dropset_reps: dropset_reps(reps, rpe),
+        planned_dropsets: row.get(10)?,
+        dropsets_done: row.get(11)?,
     })
 }
