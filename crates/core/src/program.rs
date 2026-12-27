@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
-use crate::top_set::{MAX_TOP_SET_REPS, add_top_set, suits};
+use crate::top_set::{MAX_HEAVY_REPS, MAX_TOP_SET_REPS, add_top_set, suits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,8 +37,9 @@ pub struct ProgramRequest {
 pub struct WeekSettings {
     pub intensity: Intensity,
     pub volume: Volume,
-    /// The reps in this week's top sets, up to [`MAX_TOP_SET_REPS`]. Left out, the
-    /// intensity and volume choose them, or leave top sets out.
+    /// The reps in this week's top sets, up to [`MAX_TOP_SET_REPS`]. More than five
+    /// makes them volume top sets, followed by dropsets of fewer reps. Left out,
+    /// the intensity and volume choose them, or leave top sets out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_set_reps: Option<u8>,
 }
@@ -52,7 +53,8 @@ pub struct ExercisePlan {
     /// choose them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reps: Option<u8>,
-    /// Whether to start with a heavy top set and do the rest as backoff sets.
+    /// Whether to start with a top set and do the rest as backoff sets or dropsets.
+    /// Weeks whose top sets don't suit the exercise go without.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub top_set: bool,
 }
@@ -119,6 +121,13 @@ impl fmt::Display for RequestError {
             Self::InvalidTopSetReps => {
                 write!(f, "Top sets must have 1 to {MAX_TOP_SET_REPS} reps.")
             }
+            Self::NoTopSet { exercise, range } if range.min() <= MAX_TOP_SET_REPS => write!(
+                f,
+                "{exercise} is suggested for {} to {} reps, so it needs a week with a volume top set of {} to {MAX_TOP_SET_REPS}.",
+                range.min(),
+                range.max(),
+                MAX_HEAVY_REPS + 1
+            ),
             Self::NoTopSet { exercise, range } => write!(
                 f,
                 "{exercise} can't have a top set. Top sets have at most {MAX_TOP_SET_REPS} reps, and it is suggested for {} to {}.",
@@ -229,7 +238,10 @@ fn validate(
         }
         if exercise.top_set
             && let Some(&range) = rep_ranges.get(name)
-            && !suits(range)
+            && !request
+                .weeks
+                .iter()
+                .any(|week| suits(range, week.top_set_reps))
         {
             return Err(RequestError::NoTopSet {
                 exercise: name.to_owned(),
@@ -396,7 +408,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_top_sets_that_are_too_long() {
+    fn exercises_only_have_top_sets_in_weeks_that_suit_them() {
+        let curl = RepRange::new(8, 20).unwrap();
+        let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
+        let mut request = request(&[("Curl", &[Day::Monday])]);
+        request.exercises[0].top_set = true;
+        request.weeks = vec![MODERATE, MODERATE];
+        request.weeks[1].top_set_reps = Some(10);
+
+        let program = generate_program(&request, &rep_ranges).unwrap();
+
+        let reps = program.weeks.iter().map(|week| {
+            let top_set = week.workouts[0].exercises[0].prescription.top_set;
+            top_set.map(|top_set| top_set.reps)
+        });
+        assert_eq!(reps.collect::<Vec<_>>(), [None, Some(10)]);
+    }
+
+    #[test]
+    fn rejects_unsuitable_top_sets() {
         let curl = RepRange::new(8, 20).unwrap();
         let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
         let mut request = request(&[("Curl", &[Day::Monday])]);
@@ -408,7 +438,7 @@ mod tests {
                 range: curl
             })
         );
-        for reps in [0, 6] {
+        for reps in [0, 13] {
             request.weeks[0].top_set_reps = Some(reps);
             assert_eq!(
                 generate_program(&request, &HashMap::new()),

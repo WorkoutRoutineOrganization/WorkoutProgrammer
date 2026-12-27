@@ -6,7 +6,7 @@ use std::fmt;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use workout_core::{Day, MAX_REPS};
+use workout_core::{Day, MAX_REPS, dropset_reps};
 
 use crate::database::{Database, clean_name, invalid_column, lookup_name};
 
@@ -40,6 +40,8 @@ pub struct TopSetLog {
     pub weight_kg: f64,
     pub reps: u8,
     pub rpe: f64,
+    /// The reps in each dropset, if this was a volume top set.
+    pub dropset_reps: u8,
 }
 
 #[derive(Debug)]
@@ -225,6 +227,7 @@ fn day_name(day: Day) -> rusqlite::Result<String> {
 
 fn read_log(row: &Row<'_>) -> rusqlite::Result<TopSetLog> {
     let day: String = row.get(4)?;
+    let (reps, rpe) = (row.get(8)?, row.get(9)?);
     Ok(TopSetLog {
         id: row.get(0)?,
         program_id: row.get(1)?,
@@ -234,7 +237,8 @@ fn read_log(row: &Row<'_>) -> rusqlite::Result<TopSetLog> {
         exercise: row.get(5)?,
         performed_on: row.get(6)?,
         weight_kg: row.get(7)?,
-        reps: row.get(8)?,
-        rpe: row.get(9)?,
+        reps,
+        rpe,
+        dropset_reps: dropset_reps(reps, rpe),
     })
 }
