@@ -101,7 +101,8 @@ A week can have a top set of 6 to 12 reps instead, for building muscle. Volume d
 
 - **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
 - **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
-- **There are 4 to 6 dropsets.** The week's intensity and volume give a total, as in the first table, and there are as many dropsets as it takes to reach it together with the top set. In a high-volume, Light week, a top set of 6 has 6 dropsets and one of 8 has 5. Many weeks have so few total reps that they get the minimum of 4, and go over the total.
+- **Volume sets the number of dropsets:** 4, 5 or 6 for low, medium and high. The week's intensity and its total reps don't change it.
+- **That number is not a limit.** The page shows it as 4+, 5+ or 6+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself, and extra sets can't be logged yet.
 - **They are only used when chosen.** Leaving out the top set reps never gives one. Max weeks have no top set.
 - **The exercise's suggested reps apply to the top set.** Curls get at least 8 reps. Exercises that stop at 5 reps or fewer, such as snatches, get a heavy top set and backoff sets instead.
 - **An exercise's own chosen reps are ignored in these weeks.**
@@ -145,7 +146,7 @@ Known limits:
 
 Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. A week can have the `top_set_reps` for those exercises, from 1 to 12. More than 5 gives volume top sets and dropsets. A request that can't be used returns an `error` message.
 
-The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
+The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 

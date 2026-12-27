@@ -372,7 +372,7 @@
     const effort = percent === null ? "1–3 reps short of failure" : `${percent}% of 1RM`;
     const drop = top_set?.backoff_drop_percent ?? null;
     if (drop === null) return effort;
-    if (drop === 0) return "Same weight as top set, 50–66% of its reps";
+    if (drop === 0) return "Same weight as top set, 50–66% of its reps. If more sets feel good, do them and go heavier soon";
     return `${drop}% below top set, ${percent === null ? effort : `about ${effort}`}`;
   }
 
@@ -397,7 +397,7 @@
       const kind = !top ? "" : isVolume ? " dropsets" : " backoff";
       const work = body.insertRow();
       work.append(
-        element("td", `${exercise.sets} × ${exercise.reps ?? `${flexible.min}–${flexible.max}`}${kind}`),
+        element("td", `${exercise.sets}${isVolume ? "+" : ""} × ${exercise.reps ?? `${flexible.min}–${flexible.max}`}${kind}`),
         element("td", weightText(exercise)),
       );
       let first = work;
@@ -458,7 +458,7 @@
         const done = `Done: ${log.weight_kg} kg × ${log.reps} at RPE ${log.rpe}`;
         node.prepend(element("strong", done), " ");
         if (dropsets) {
-          node.append(element("div", `Now do ${dropsets} × ${log.dropset_reps} at ${log.weight_kg} kg`));
+          node.append(element("div", `Now do ${dropsets}+ × ${log.dropset_reps} at ${log.weight_kg} kg`));
         }
       }
     };

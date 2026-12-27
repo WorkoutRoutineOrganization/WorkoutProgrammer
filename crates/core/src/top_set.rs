@@ -26,10 +26,6 @@ const MIN_BACKOFF_DROP: f64 = 5.0;
 /// the most reps possible.
 const VOLUME_REPS_LEFT: u8 = 1;
 
-/// The fewest and most dropsets after a volume top set.
-const MIN_DROPSETS: u8 = 4;
-const MAX_DROPSETS: u8 = 6;
-
 /// One set, as heavy as `rpe` allows on the day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TopSet {
@@ -96,7 +92,7 @@ pub(crate) fn add_top_set(
         reps = reps.clamp(range.min(), range.max());
     }
     if reps > MAX_HEAVY_REPS {
-        return volume_sets(intensity, volume, reps);
+        return volume_sets(volume, reps);
     }
     let percent = hardest_percent(reps + REPS_LEFT).round();
     let backoff_drop = backoff_percent(&work).map(|backoff| {
@@ -131,17 +127,12 @@ pub(crate) fn add_top_set(
 /// A volume top set and its dropsets, as in Cody Lefever's General Gainz. The
 /// dropsets keep the top set's weight and drop its reps instead.
 ///
-/// There are as many as it takes to reach the week's total reps, within
-/// [`MIN_DROPSETS`] and [`MAX_DROPSETS`].
-fn volume_sets(intensity: Intensity, volume: Volume, reps: u8) -> Prescription {
+/// Volume alone sets how many to do. That isn't a limit: more are fine if they feel
+/// good, which is a sign that the weight can go up soon.
+fn volume_sets(volume: Volume, reps: u8) -> Prescription {
     let rpe = 10 - VOLUME_REPS_LEFT;
     let percent = hardest_percent(reps + VOLUME_REPS_LEFT).round() as u8;
     let dropset_reps = dropset_reps(reps, f64::from(rpe));
-    let sets = intensity
-        .total_reps(volume)
-        .saturating_sub(reps)
-        .div_ceil(dropset_reps)
-        .clamp(MIN_DROPSETS, MAX_DROPSETS);
     Prescription {
         top_set: Some(TopSet {
             reps,
@@ -149,7 +140,11 @@ fn volume_sets(intensity: Intensity, volume: Volume, reps: u8) -> Prescription {
             percent_of_one_rep_max: percent,
             backoff_drop_percent: Some(0),
         }),
-        sets,
+        sets: match volume {
+            Volume::Low => 4,
+            Volume::Medium => 5,
+            Volume::High => 6,
+        },
         reps: Some(dropset_reps),
         flexible_reps: None,
         percent_of_one_rep_max: Some(percent),
@@ -315,19 +310,21 @@ mod tests {
                 work.reps.unwrap(),
             )
         });
-        assert_eq!(schemes, [(84, 5, 4), (80, 4, 5), (76, 4, 6), (72, 4, 7)]);
+        assert_eq!(schemes, [(84, 6, 4), (80, 6, 5), (76, 6, 6), (72, 6, 7)]);
     }
 
     #[test]
-    fn dropsets_reach_the_weeks_total_reps_within_four_to_six_sets() {
-        let sets = |intensity, reps| {
-            VOLUMES.map(|volume| with_top_set(intensity, volume, None, Some(reps)).sets)
-        };
-        assert_eq!(sets(Intensity::Moderate, 6), [4, 4, 5]);
-        assert_eq!(sets(Intensity::Light, 6), [4, 5, 6]);
-        assert_eq!(sets(Intensity::Light, 8), [4, 4, 5]);
-        assert_eq!(sets(Intensity::Light, 12), [4, 4, 4]);
-        assert_eq!(sets(Intensity::HeavyPlus, 8), [4, 4, 4]);
+    fn volume_alone_sets_the_number_of_dropsets() {
+        for intensity in Intensity::ALL {
+            if intensity == Intensity::Max {
+                continue;
+            }
+            for reps in 6..=MAX_TOP_SET_REPS {
+                let sets =
+                    VOLUMES.map(|volume| with_top_set(intensity, volume, None, Some(reps)).sets);
+                assert_eq!(sets, [4, 5, 6], "{intensity:?} at {reps}");
+            }
+        }
     }
 
     #[test]

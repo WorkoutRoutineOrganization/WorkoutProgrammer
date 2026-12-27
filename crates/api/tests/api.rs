@@ -144,7 +144,7 @@ async fn returns_volume_top_sets_before_the_dropsets() {
             "name": "Back squat",
             "rep_range": { "min": 1, "max": 12 },
             "top_set": { "reps": 8, "rpe": 9, "percent_of_one_rep_max": 80, "backoff_drop_percent": 0 },
-            "sets": 4,
+            "sets": 6,
             "reps": 5,
             "flexible_reps": null,
             "percent_of_one_rep_max": 80,
