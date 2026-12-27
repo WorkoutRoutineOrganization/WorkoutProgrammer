@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
-use crate::top_set::{MAX_HEAVY_REPS, MAX_TOP_SET_REPS, add_top_set, suits};
+use crate::top_set::{MAX_HEAVY_REPS, MAX_TOP_SET_REPS, add_top_set};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,15 +33,14 @@ pub struct ProgramRequest {
 }
 
 /// How hard a week is and how much work it has.
+///
+/// Weeks used to choose the top set reps too. Unknown fields are refused so that
+/// such a choice isn't silently ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WeekSettings {
     pub intensity: Intensity,
     pub volume: Volume,
-    /// The reps in this week's top sets, up to [`MAX_TOP_SET_REPS`]. More than five
-    /// makes them volume top sets, followed by dropsets of fewer reps. Left out,
-    /// the intensity and volume choose them, or leave top sets out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub top_set_reps: Option<u8>,
 }
 
 /// An exercise and the days to do it on.
@@ -54,9 +53,14 @@ pub struct ExercisePlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reps: Option<u8>,
     /// Whether to start with a top set and do the rest as backoff sets or dropsets.
-    /// Weeks whose top sets don't suit the exercise go without.
+    /// Light and Max weeks go without.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub top_set: bool,
+    /// The reps in the top set, up to [`MAX_TOP_SET_REPS`]. More than five makes it
+    /// a volume top set, followed by dropsets of fewer reps. Left out, each week's
+    /// intensity and volume choose them. Only used with `top_set`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_set_reps: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,6 +102,7 @@ pub enum RequestError {
     DuplicateExercise { exercise: String },
     RepsOutsideRange { exercise: String, range: RepRange },
     InvalidTopSetReps,
+    TopSetOutsideRange { exercise: String, range: RepRange },
     NoTopSet { exercise: String, range: RepRange },
 }
 
@@ -121,12 +126,19 @@ impl fmt::Display for RequestError {
             Self::InvalidTopSetReps => {
                 write!(f, "Top sets must have 1 to {MAX_TOP_SET_REPS} reps.")
             }
+            Self::TopSetOutsideRange { exercise, range } => write!(
+                f,
+                "The top set for {exercise} must be within its suggested {} to {} reps, and at most {MAX_TOP_SET_REPS}.",
+                range.min(),
+                range.max()
+            ),
             Self::NoTopSet { exercise, range } if range.min() <= MAX_TOP_SET_REPS => write!(
                 f,
-                "{exercise} is suggested for {} to {} reps, so it needs a week with a volume top set of {} to {MAX_TOP_SET_REPS}.",
+                "{exercise} is suggested for {} to {} reps, so auto can't pick a top set for it. Choose a volume topset of {} to {} reps.",
                 range.min(),
                 range.max(),
-                MAX_HEAVY_REPS + 1
+                range.min(),
+                range.max().min(MAX_TOP_SET_REPS)
             ),
             Self::NoTopSet { exercise, range } => write!(
                 f,
@@ -177,15 +189,16 @@ fn generate_week(
                 .map(|exercise| {
                     let name = exercise.name.trim();
                     let rep_range = rep_ranges.get(name).copied();
-                    let WeekSettings {
-                        intensity,
-                        volume,
-                        top_set_reps,
-                    } = settings;
+                    let WeekSettings { intensity, volume } = settings;
                     let mut prescription = prescribe(intensity, volume, rep_range, exercise.reps);
                     if exercise.top_set {
-                        prescription =
-                            add_top_set(prescription, intensity, volume, rep_range, top_set_reps);
+                        prescription = add_top_set(
+                            prescription,
+                            intensity,
+                            volume,
+                            rep_range,
+                            exercise.top_set_reps,
+                        );
                     }
                     PlannedExercise {
                         name: name.to_owned(),
@@ -209,14 +222,6 @@ fn validate(
     if request.weeks.len() > MAX_WEEKS {
         return Err(RequestError::TooManyWeeks);
     }
-    let is_top_set = |reps| (1..=MAX_TOP_SET_REPS).contains(&reps);
-    if !request
-        .weeks
-        .iter()
-        .all(|week| week.top_set_reps.is_none_or(is_top_set))
-    {
-        return Err(RequestError::InvalidTopSetReps);
-    }
     if request.exercises.is_empty() {
         return Err(RequestError::NoExercises);
     }
@@ -236,17 +241,8 @@ fn validate(
                 exercise: name.to_owned(),
             });
         }
-        if exercise.top_set
-            && let Some(&range) = rep_ranges.get(name)
-            && !request
-                .weeks
-                .iter()
-                .any(|week| suits(range, week.top_set_reps))
-        {
-            return Err(RequestError::NoTopSet {
-                exercise: name.to_owned(),
-                range,
-            });
+        if exercise.top_set {
+            validate_top_set(name, exercise.top_set_reps, rep_ranges.get(name).copied())?;
         }
         if let Some(reps) = exercise.reps {
             let range = rep_ranges.get(name).copied().unwrap_or(ANY_CHOSEN_REPS);
@@ -261,6 +257,29 @@ fn validate(
     Ok(())
 }
 
+/// Checks that an exercise's suggested reps allow its top set.
+fn validate_top_set(
+    exercise: &str,
+    chosen_reps: Option<u8>,
+    rep_range: Option<RepRange>,
+) -> Result<(), RequestError> {
+    if chosen_reps.is_some_and(|reps| !(1..=MAX_TOP_SET_REPS).contains(&reps)) {
+        return Err(RequestError::InvalidTopSetReps);
+    }
+    let Some(range) = rep_range else {
+        return Ok(());
+    };
+    let exercise = exercise.to_owned();
+    match chosen_reps {
+        _ if range.min() > MAX_TOP_SET_REPS => Err(RequestError::NoTopSet { exercise, range }),
+        None if range.min() > MAX_HEAVY_REPS => Err(RequestError::NoTopSet { exercise, range }),
+        Some(reps) if !range.contains(reps) => {
+            Err(RequestError::TopSetOutsideRange { exercise, range })
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,12 +287,10 @@ mod tests {
     const MODERATE: WeekSettings = WeekSettings {
         intensity: Intensity::Moderate,
         volume: Volume::Medium,
-        top_set_reps: None,
     };
     const HEAVY: WeekSettings = WeekSettings {
         intensity: Intensity::Heavy,
         volume: Volume::Low,
-        top_set_reps: None,
     };
 
     fn request(exercises: &[(&str, &[Day])]) -> ProgramRequest {
@@ -286,6 +303,7 @@ mod tests {
                     days: days.iter().copied().collect(),
                     reps: None,
                     top_set: false,
+                    top_set_reps: None,
                 })
                 .collect(),
         }
@@ -391,59 +409,70 @@ mod tests {
     }
 
     #[test]
-    fn only_marked_exercises_get_the_weeks_top_set() {
-        let mut request = request(&[("Squat", &[Day::Monday]), ("Bench", &[Day::Monday])]);
-        request.exercises[0].top_set = true;
-        request.weeks = vec![MODERATE, MODERATE];
-        request.weeks[1].top_set_reps = Some(2);
+    fn each_exercise_has_its_own_top_set() {
+        let day: &[Day] = &[Day::Monday];
+        let mut request = request(&[("Squat", day), ("Press", day), ("Row", day), ("Bench", day)]);
+        let choices = [
+            (true, Some(8)),
+            (true, Some(2)),
+            (true, None),
+            (false, None),
+        ];
+        for (exercise, (top_set, reps)) in request.exercises.iter_mut().zip(choices) {
+            exercise.top_set = top_set;
+            exercise.top_set_reps = reps;
+        }
+        request.weeks = vec![MODERATE, HEAVY];
 
         let program = generate_program(&request, &HashMap::new()).unwrap();
 
-        let reps = program.weeks.iter().map(|week| {
-            let exercises = &week.workouts[0].exercises;
-            assert_eq!(exercises[1].prescription.top_set, None);
-            exercises[0].prescription.top_set.unwrap().reps
-        });
-        assert_eq!(reps.collect::<Vec<_>>(), [3, 2]);
+        let reps = |week: &Week| -> Vec<Option<u8>> {
+            let exercises = week.workouts[0].exercises.iter();
+            exercises
+                .map(|exercise| exercise.prescription.top_set.map(|top_set| top_set.reps))
+                .collect()
+        };
+        assert_eq!(reps(&program.weeks[0]), [Some(8), Some(2), Some(3), None]);
+        assert_eq!(reps(&program.weeks[1]), [Some(8), Some(2), Some(1), None]);
     }
 
     #[test]
-    fn exercises_only_have_top_sets_in_weeks_that_suit_them() {
-        let curl = RepRange::new(8, 20).unwrap();
-        let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
-        let mut request = request(&[("Curl", &[Day::Monday])]);
-        request.exercises[0].top_set = true;
-        request.weeks = vec![MODERATE, MODERATE];
-        request.weeks[1].top_set_reps = Some(10);
-
-        let program = generate_program(&request, &rep_ranges).unwrap();
-
-        let reps = program.weeks.iter().map(|week| {
-            let top_set = week.workouts[0].exercises[0].prescription.top_set;
-            top_set.map(|top_set| top_set.reps)
-        });
-        assert_eq!(reps.collect::<Vec<_>>(), [None, Some(10)]);
-    }
-
-    #[test]
-    fn rejects_unsuitable_top_sets() {
-        let curl = RepRange::new(8, 20).unwrap();
-        let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
-        let mut request = request(&[("Curl", &[Day::Monday])]);
-        request.exercises[0].top_set = true;
-        assert_eq!(
-            generate_program(&request, &rep_ranges),
-            Err(RequestError::NoTopSet {
-                exercise: "Curl".to_owned(),
-                range: curl
+    fn top_sets_must_suit_the_exercise() {
+        let range = |min, max| RepRange::new(min, max).unwrap();
+        let rep_ranges = HashMap::from([
+            ("Snatch".to_owned(), range(1, 3)),
+            ("Curl".to_owned(), range(8, 20)),
+            ("Calf raise".to_owned(), range(15, 30)),
+        ]);
+        let result = |name: &str, reps| {
+            let mut request = request(&[(name, &[Day::Monday])]);
+            request.exercises[0].top_set = true;
+            request.exercises[0].top_set_reps = reps;
+            generate_program(&request, &rep_ranges).map(|_| ())
+        };
+        let outside = |name: &str| {
+            Err(RequestError::TopSetOutsideRange {
+                exercise: name.to_owned(),
+                range: rep_ranges[name],
             })
-        );
+        };
+        let none = |name: &str| {
+            Err(RequestError::NoTopSet {
+                exercise: name.to_owned(),
+                range: rep_ranges[name],
+            })
+        };
+        assert_eq!(result("Snatch", None), Ok(()));
+        assert_eq!(result("Snatch", Some(3)), Ok(()));
+        assert_eq!(result("Snatch", Some(8)), outside("Snatch"));
+        assert_eq!(result("Curl", None), none("Curl"));
+        assert_eq!(result("Curl", Some(6)), outside("Curl"));
+        assert_eq!(result("Curl", Some(8)), Ok(()));
+        assert_eq!(result("Calf raise", Some(12)), none("Calf raise"));
+        assert_eq!(result("Mystery", Some(12)), Ok(()));
         for reps in [0, 13] {
-            request.weeks[0].top_set_reps = Some(reps);
-            assert_eq!(
-                generate_program(&request, &HashMap::new()),
-                Err(RequestError::InvalidTopSetReps)
-            );
+            let invalid = Err(RequestError::InvalidTopSetReps);
+            assert_eq!(result("Mystery", Some(reps)), invalid);
         }
     }
 
