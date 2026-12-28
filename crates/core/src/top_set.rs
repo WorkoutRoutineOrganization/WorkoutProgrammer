@@ -162,6 +162,7 @@ fn backoff_percent(work: &Prescription) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::goal::{Goal, KnownExercise};
     use crate::intensity::prescribe;
 
     const VOLUMES: [Volume; 3] = [Volume::Low, Volume::Medium, Volume::High];
@@ -179,7 +180,11 @@ mod tests {
         rep_range: Option<RepRange>,
         chosen_reps: Option<u8>,
     ) -> Prescription {
-        let work = prescribe(intensity, volume, rep_range, None);
+        let exercise = rep_range.map(|rep_range| KnownExercise {
+            goal: Goal::GeneralStrength,
+            rep_range,
+        });
+        let work = prescribe(intensity, volume, exercise, None);
         add_top_set(work, intensity, volume, rep_range, chosen_reps)
     }
 
@@ -240,6 +245,20 @@ mod tests {
         assert_eq!(sets(Intensity::Heavy, Volume::Low), [4, 4, 3, 3, 2]);
         assert_eq!(sets(Intensity::Heavy, Volume::Medium), [4, 4, 4, 3, 3]);
         assert_eq!(sets(Intensity::Moderate, Volume::High), [5, 5, 5, 5, 4]);
+    }
+
+    #[test]
+    fn a_top_set_replaces_one_of_a_competition_lifts_triples() {
+        let snatch = KnownExercise {
+            goal: Goal::Competition,
+            rep_range: RepRange::new(1, 3).unwrap(),
+        };
+        let sets = VOLUMES.map(|volume| {
+            let work = prescribe(Intensity::Moderate, volume, Some(snatch), None);
+            let rep_range = Some(snatch.rep_range);
+            add_top_set(work, Intensity::Moderate, volume, rep_range, None).sets
+        });
+        assert_eq!(sets, [3, 4, 5]);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::fmt;
 
 use rusqlite::{ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use workout_core::{Goal, InvalidRepRange, MAX_CHOSEN_REPS, RepRange};
+use workout_core::{Goal, InvalidRepRange, KnownExercise, MAX_CHOSEN_REPS, RepRange};
 
 use crate::database::{Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name};
 
@@ -111,24 +111,30 @@ impl Database {
         Ok(found)
     }
 
-    /// Looks up the suggested reps for each name. Unknown names are left out.
-    pub fn rep_ranges<'a>(
+    /// Looks up the goal and suggested reps for each name. Unknown names are left out.
+    pub fn known_exercises<'a>(
         &self,
         names: impl IntoIterator<Item = &'a str>,
-    ) -> rusqlite::Result<HashMap<String, RepRange>> {
+    ) -> rusqlite::Result<HashMap<String, KnownExercise>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare_cached("SELECT min_reps, max_reps FROM exercises WHERE lookup_name = ?1")?;
-        let mut rep_ranges = HashMap::new();
+        let mut statement = connection.prepare_cached(
+            "SELECT goal, min_reps, max_reps FROM exercises WHERE lookup_name = ?1",
+        )?;
+        let mut known_exercises = HashMap::new();
         for name in names {
-            let rep_range = statement
-                .query_row([lookup_name(name)], |row| read_rep_range(row, 0))
+            let known = statement
+                .query_row([lookup_name(name)], |row| {
+                    Ok(KnownExercise {
+                        goal: read_goal(row, 0)?,
+                        rep_range: read_rep_range(row, 1)?,
+                    })
+                })
                 .optional()?;
-            if let Some(rep_range) = rep_range {
-                rep_ranges.insert(name.trim().to_owned(), rep_range);
+            if let Some(known) = known {
+                known_exercises.insert(name.trim().to_owned(), known);
             }
         }
-        Ok(rep_ranges)
+        Ok(known_exercises)
     }
 
     pub fn add_exercise(&self, new: &NewExercise) -> Result<Exercise, AddError> {
@@ -185,15 +191,19 @@ fn search_words(text: &str) -> String {
 }
 
 fn read_exercise(row: &Row<'_>) -> rusqlite::Result<Exercise> {
-    let goal: String = row.get(1)?;
     Ok(Exercise {
         name: row.get(0)?,
-        goal: Goal::ALL
-            .into_iter()
-            .find(|known| known.as_str() == goal)
-            .ok_or_else(|| invalid_column(1, format!("unknown goal {goal}")))?,
+        goal: read_goal(row, 1)?,
         rep_range: read_rep_range(row, 2)?,
     })
+}
+
+fn read_goal(row: &Row<'_>, column: usize) -> rusqlite::Result<Goal> {
+    let goal: String = row.get(column)?;
+    Goal::ALL
+        .into_iter()
+        .find(|known| known.as_str() == goal)
+        .ok_or_else(|| invalid_column(column, format!("unknown goal {goal}")))
 }
 
 /// Reads a range from two columns, the lowest reps first.

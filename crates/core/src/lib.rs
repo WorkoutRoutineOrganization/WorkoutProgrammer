@@ -7,7 +7,7 @@ mod program;
 mod rep_range;
 mod top_set;
 
-pub use goal::Goal;
+pub use goal::{Goal, KnownExercise};
 pub use intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 pub use program::{
     Day, ExercisePlan, MAX_WEEKS, PlannedExercise, Program, ProgramRequest, RequestError, Week,

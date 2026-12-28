@@ -53,14 +53,15 @@ The ranges are coaching defaults, not limits set by research. General strength e
 
 They combine with the intensity like this:
 
-- **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so a snatch gets 10 × 3 at 65%. No exercise gets more than 10 sets.
+- **The ranges overlap:** both ranges limit the reps in each set, and the curve gives the percentage for those reps. A light, high-volume week is 6 × 5 at 61%, so an exercise added with 1–3 reps gets 10 × 3 at 65%, unless it is a competition lift. No exercise gets more than 10 sets.
+- **Competition lifts get fewer sets at Moderate+ or lighter:** 4, 5 or 6 for low, medium and high volume, usually of 3 reps. A light, high-volume week is 6 × 3 at 65% for a snatch. Light weeks are for building a base or for recovery, and triples at these weights aren't a way to build muscle, so the total reps can be below the intensity's minimum. They never go over its maximum. The set counts are this project's choice. Heavier weeks follow the total reps as usual.
 - **The exercise needs more reps than the intensity allows:** as for all bodybuilding exercises, volume picks 2, 3 or 4 sets, and there is no exact rep count or percentage. Any reps in the suggested range will do, with a weight that leaves 1–3 in reserve.
 - **The exercise allows 10 or more reps, in a high-volume week at Moderate+ or lighter:** general strength exercises get 4 sets of 8–12 the same way, because high volume at these intensities is for building muscle.
 - **The exercise needs fewer reps than the intensity asks for:** it gets the top of its own range, at the percentage for those reps.
 - **The exercise isn't in the list:** only the intensity limits the reps.
 
 ### Choosing the reps yourself
-An exercise can have chosen reps, to get an exact count and a percentage in any week. They must be within its suggested reps and at most 12. Volume still sets the total reps, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
+An exercise can have chosen reps, to get an exact count and a percentage in any week. They must be within its suggested reps and at most 12. Volume still sets the total reps, or the sets for competition lifts at Moderate+ or lighter, and the curve gives the percentage. A squat with 8 reps in a heavy, medium-volume week is 2 × 8 at 71%.
 
 - **Max weeks stay at singles.** That curve is close to the most a person can lift for each number of reps, which can't be repeated for several sets.
 - **Long sets come out light.** At 12 reps, every other intensity except Heavy+ is below 60%. Loads above 60% [build more strength](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/).

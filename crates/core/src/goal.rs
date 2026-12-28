@@ -17,6 +17,14 @@ pub enum Goal {
     Bodybuilding,
 }
 
+/// What the exercise list says about an exercise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownExercise {
+    pub goal: Goal,
+    /// Its suggested reps, which can differ from the usual ones for its goal.
+    pub rep_range: RepRange,
+}
+
 impl Goal {
     pub const ALL: [Self; 4] = [
         Self::Competition,

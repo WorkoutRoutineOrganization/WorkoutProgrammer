@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::goal::{Goal, KnownExercise};
 use crate::rep_range::RepRange;
 use crate::top_set::TopSet;
 
@@ -138,8 +139,9 @@ impl Intensity {
         Self::Light,
     ];
 
-    /// Whether high volume at this level means longer sets instead of more of them.
-    fn suits_long_sets(self) -> bool {
+    /// Whether the level is Moderate+ or lighter. High volume then means longer sets
+    /// where the exercise allows them, and competition lifts get fewer sets.
+    fn is_moderate_or_light(self) -> bool {
         match self {
             Self::Max | Self::HeavyPlus | Self::Heavy => false,
             Self::ModeratePlus | Self::Moderate | Self::LightPlus | Self::Light => true,
@@ -185,24 +187,28 @@ pub(crate) fn hardest_percent(reps: u8) -> f64 {
     MAX.percent_for_reps.at(f64::from(reps))
 }
 
-/// Chooses the work for an exercise from the week's settings, the exercise's
-/// suggested rep range, and the reps per set the user chose for it, if any.
+/// Chooses the work for an exercise from the week's settings, its goal and suggested
+/// rep range if it is a known exercise, and the reps per set the user chose for it, if any.
 ///
 /// Volume sets the total reps. Chosen reps are used as they are. Otherwise, the
 /// sets are as short as the level and the rep range allow, unless that takes more
 /// than [`PREFERRED_SETS`] sets. The level's curve then gives the percentage for
 /// that many reps.
 ///
+/// Competition lifts get [`competition_sets`] in weeks that aren't heavy. Their sets
+/// are too short to reach the total reps without a lot of them.
+///
 /// Max ignores chosen reps, because its curve is close to the most a person can
 /// lift for each number of reps, which can't be repeated for several sets.
 ///
 /// Two kinds of work use [`by_effort`] instead: exercises whose range starts above
 /// the level's optimal reps, and long sets of exercises like squats, which are for
-/// building muscle in high-volume weeks that aren't heavy. Without a rep range, only the level limits the reps.
+/// building muscle in high-volume weeks that aren't heavy. For unknown exercises, only
+/// the level limits the reps.
 pub fn prescribe(
     intensity: Intensity,
     volume: Volume,
-    rep_range: Option<RepRange>,
+    exercise: Option<KnownExercise>,
     chosen_reps: Option<u8>,
 ) -> Prescription {
     let setting = intensity.setting();
@@ -212,12 +218,15 @@ pub fn prescribe(
         reps
     } else {
         let (mut min_reps, mut max_reps) = (setting.min_optimal_reps, setting.max_optimal_reps);
-        if let Some(range) = rep_range {
+        if let Some(KnownExercise {
+            rep_range: range, ..
+        }) = exercise
+        {
             if range.min() > max_reps {
                 return by_effort(volume, range);
             }
             if volume == Volume::High
-                && intensity.suits_long_sets()
+                && intensity.is_moderate_or_light()
                 && let Some(long_sets) = range.long_sets()
             {
                 return by_effort(volume, long_sets);
@@ -229,10 +238,16 @@ pub fn prescribe(
             .div_ceil(PREFERRED_SETS)
             .clamp(min_reps, max_reps)
     };
-    // Round up to reach the total, unless that goes over the level's maximum.
-    // One set of the chosen reps can still be more than that.
-    let sets = total_reps
-        .div_ceil(reps)
+    let is_competition = exercise.is_some_and(|known| known.goal == Goal::Competition);
+    let wanted_sets = if is_competition && intensity.is_moderate_or_light() {
+        competition_sets(volume)
+    } else {
+        // Round up to reach the total.
+        total_reps.div_ceil(reps)
+    };
+    // Stay within the level's maximum, except that one set of the chosen reps can
+    // be more than that.
+    let sets = wanted_sets
         .min(setting.max_total_reps / reps)
         .clamp(1, MAX_SETS);
     Prescription {
@@ -241,6 +256,17 @@ pub fn prescribe(
         reps: Some(reps),
         flexible_reps: None,
         percent_of_one_rep_max: Some(setting.percent_for_reps.at(f64::from(reps)).round() as u8),
+    }
+}
+
+/// The sets of a competition lift in weeks that aren't heavy. These weeks are for
+/// building a base or for recovery, so they don't need many sets. The numbers are
+/// this project's choice.
+fn competition_sets(volume: Volume) -> u8 {
+    match volume {
+        Volume::Low => 4,
+        Volume::Medium => 5,
+        Volume::High => 6,
     }
 }
 
@@ -270,6 +296,15 @@ mod tests {
         Some(RepRange::new(min, max).unwrap())
     }
 
+    fn known(goal: Goal, min: u8, max: u8) -> Option<KnownExercise> {
+        range(min, max).map(|rep_range| KnownExercise { goal, rep_range })
+    }
+
+    /// An exercise whose goal has no rules of its own.
+    fn strength(min: u8, max: u8) -> Option<KnownExercise> {
+        known(Goal::GeneralStrength, min, max)
+    }
+
     fn described(work: Prescription) -> (u8, u8, u8) {
         (
             work.sets,
@@ -279,9 +314,9 @@ mod tests {
     }
 
     /// Sets, reps and percentage for low, medium and high volume.
-    fn schemes(intensity: Intensity, rep_range: Option<RepRange>) -> [(u8, u8, u8); 3] {
+    fn schemes(intensity: Intensity, exercise: Option<KnownExercise>) -> [(u8, u8, u8); 3] {
         VOLUMES.map(|volume| {
-            let work = prescribe(intensity, volume, rep_range, None);
+            let work = prescribe(intensity, volume, exercise, None);
             described(work)
         })
     }
@@ -349,24 +384,55 @@ mod tests {
         for (intensity, expected) in expected {
             assert_eq!(schemes(intensity, None), expected, "{intensity:?}");
             // A range wider than the level's changes nothing.
-            assert_eq!(schemes(intensity, range(1, 9)), expected, "{intensity:?}");
+            assert_eq!(
+                schemes(intensity, strength(1, 9)),
+                expected,
+                "{intensity:?}"
+            );
         }
     }
 
     #[test]
     fn low_rep_exercises_get_more_sets_and_the_weight_for_their_reps() {
         assert_eq!(
-            schemes(Intensity::Light, range(1, 3)),
+            schemes(Intensity::Light, strength(1, 3)),
             [(6, 3, 65), (8, 3, 65), (10, 3, 65)]
         );
         // Seven sets of three would be over the level's 20 reps.
-        assert_eq!(schemes(Intensity::Heavy, range(1, 3))[2], (6, 3, 84));
+        assert_eq!(schemes(Intensity::Heavy, strength(1, 3))[2], (6, 3, 84));
+    }
+
+    #[test]
+    fn competition_lifts_get_fewer_sets_in_weeks_that_are_not_heavy() {
+        let snatch = known(Goal::Competition, 1, 3);
+        for intensity in Intensity::ALL {
+            if !intensity.is_moderate_or_light() {
+                assert_eq!(
+                    schemes(intensity, snatch),
+                    schemes(intensity, strength(1, 3))
+                );
+                continue;
+            }
+            assert_eq!(schemes(intensity, snatch).map(|work| work.0), [4, 5, 6]);
+            for reps in 1..=3 {
+                let work = VOLUMES
+                    .map(|volume| described(prescribe(intensity, volume, snatch, Some(reps))));
+                assert_eq!(
+                    work.map(|work| (work.0, work.1)),
+                    [(4, reps), (5, reps), (6, reps)]
+                );
+            }
+        }
+        assert_eq!(
+            schemes(Intensity::Light, snatch),
+            [(4, 3, 65), (5, 3, 65), (6, 3, 65)]
+        );
     }
 
     #[test]
     fn high_rep_exercises_only_get_sets() {
         for intensity in Intensity::ALL {
-            let work = prescribe(intensity, Volume::Medium, range(8, 20), None);
+            let work = prescribe(intensity, Volume::Medium, strength(8, 20), None);
             assert_eq!(
                 (
                     work.sets,
@@ -383,8 +449,8 @@ mod tests {
     fn squats_get_long_sets_in_high_volume_weeks_that_are_not_heavy() {
         for intensity in Intensity::ALL {
             for volume in VOLUMES {
-                let work = prescribe(intensity, volume, range(1, 12), None);
-                if volume == Volume::High && intensity.suits_long_sets() {
+                let work = prescribe(intensity, volume, strength(1, 12), None);
+                if volume == Volume::High && intensity.is_moderate_or_light() {
                     assert_eq!((work.sets, work.flexible_reps), (4, range(8, 12)));
                 } else {
                     assert_eq!(work, prescribe(intensity, volume, None, None));
@@ -396,7 +462,7 @@ mod tests {
     #[test]
     fn chosen_reps_get_the_weight_for_them() {
         let squat = |intensity, volume, reps| {
-            described(prescribe(intensity, volume, range(1, 12), Some(reps)))
+            described(prescribe(intensity, volume, strength(1, 12), Some(reps)))
         };
         assert_eq!(squat(Intensity::Light, Volume::High, 10), (3, 10, 51));
         assert_eq!(squat(Intensity::Moderate, Volume::Medium, 8), (3, 8, 60));
@@ -430,11 +496,15 @@ mod tests {
     fn every_range_gives_usable_work() {
         for min in 1..=100 {
             for max in min..=100 {
-                for intensity in Intensity::ALL {
+                for (intensity, goal) in Intensity::ALL
+                    .into_iter()
+                    .flat_map(|intensity| Goal::ALL.map(|goal| (intensity, goal)))
+                {
                     let setting = intensity.setting();
                     for volume in VOLUMES {
-                        let work = prescribe(intensity, volume, range(min, max), None);
-                        let context = format!("{min}-{max} {intensity:?} {volume:?}: {work:?}");
+                        let work = prescribe(intensity, volume, known(goal, min, max), None);
+                        let context =
+                            format!("{goal:?} {min}-{max} {intensity:?} {volume:?}: {work:?}");
                         assert!((1..=MAX_SETS).contains(&work.sets), "{context}");
                         assert_eq!(work.reps.is_some(), work.percent_of_one_rep_max.is_some());
                         assert_eq!(work.reps.is_none(), work.flexible_reps.is_some());
