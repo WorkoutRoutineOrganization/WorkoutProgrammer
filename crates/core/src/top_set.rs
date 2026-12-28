@@ -29,6 +29,14 @@ const VOLUME_REPS_LEFT: u8 = 1;
 /// The most backoff sets or dropsets that can be chosen for a top set.
 pub const MAX_BACKOFF_SETS: u8 = 10;
 
+/// The biggest drop from the top set to its backoff sets that can be chosen, in
+/// percent.
+pub const MAX_BACKOFF_DROP: u8 = 50;
+
+/// How many more reps should at least be possible after a backoff set with a chosen
+/// drop. With none left, the sets after the first couldn't be finished.
+const BACKOFF_REPS_LEFT: u8 = 1;
+
 /// The top set to do on one day, and the sets after it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +55,12 @@ pub struct TopSetChoice {
     /// volume top set can't have them, because its dropsets follow from its own reps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backoff_reps: Option<u8>,
+    /// How much lighter than the top set the backoff sets are, in percent, up to
+    /// [`MAX_BACKOFF_DROP`]. It doesn't change their reps. Left out, the drop is what
+    /// takes the top set to the week's percentage for those reps. A volume top set
+    /// can't have it, because its dropsets keep the weight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backoff_drop_percent: Option<u8>,
 }
 
 impl TopSetChoice {
@@ -114,11 +128,12 @@ pub(crate) fn add_top_set(
         return volume_sets(volume, reps, choice.backoff_sets);
     }
     let percent = hardest_percent(reps + REPS_LEFT).round();
-    let backoff_drop = backoff_percent(&work).map(|backoff| {
+    let usual_drop = backoff_percent(&work).map(|backoff| {
         (100.0 * (1.0 - backoff / percent))
             .round()
             .max(MIN_BACKOFF_DROP)
     });
+    let backoff_drop = choice.backoff_drop_percent.map(f64::from).or(usual_drop);
 
     let backoff_reps = work
         .reps
@@ -139,9 +154,27 @@ pub(crate) fn add_top_set(
         percent_of_one_rep_max: work
             .percent_of_one_rep_max
             .and(backoff_drop)
-            .map(|drop| (percent * (1.0 - drop / 100.0)).round() as u8),
+            .map(|drop| lighter(percent, drop).round() as u8),
         ..work
     }
+}
+
+fn lighter(percent: f64, drop: f64) -> f64 {
+    percent * (1.0 - drop / 100.0)
+}
+
+/// The smallest drop that makes the backoff sets in `work` possible to finish, if
+/// theirs is smaller. They need [`BACKOFF_REPS_LEFT`] going by the Max curve. Sets
+/// without an exact rep count need it at the bottom of their range.
+pub(crate) fn drop_needed(work: &Prescription) -> Option<u8> {
+    let top_set = work.top_set?;
+    let drop = top_set.backoff_drop_percent?;
+    let reps = work.reps.or(work.flexible_reps.map(RepRange::min))?;
+    let hardest = hardest_percent(reps + BACKOFF_REPS_LEFT).round();
+    let top_percent = f64::from(top_set.percent_of_one_rep_max);
+    let needed =
+        (0..MAX_BACKOFF_DROP).find(|&drop| lighter(top_percent, drop.into()).round() <= hardest);
+    needed.filter(|&needed| needed > drop)
 }
 
 /// A volume top set and its dropsets, as in Cody Lefever's General Gainz. The
@@ -413,12 +446,66 @@ mod tests {
                 let choice = TopSetChoice {
                     reps,
                     backoff_sets: Some(sets),
-                    backoff_reps: None,
+                    ..TopSetChoice::default()
                 };
                 let chosen = add_top_set(work, intensity, volume, None, choice);
                 assert_eq!(chosen, Prescription { sets, ..usual });
             }
         }
+    }
+
+    #[test]
+    fn a_chosen_drop_changes_only_the_weight() {
+        let work = with_top_set(Intensity::Moderate, Volume::Medium, None, Some(5));
+        let with_drop = |drop| {
+            let choice = TopSetChoice {
+                backoff_drop_percent: Some(drop),
+                ..reps_only(Some(5))
+            };
+            let (intensity, volume) = (Intensity::Moderate, Volume::Medium);
+            add_top_set(
+                prescribe(intensity, volume, None, None),
+                intensity,
+                volume,
+                None,
+                choice,
+            )
+        };
+        for (drop, percent) in [(0, 84), (5, 80), (50, 42)] {
+            let chosen = with_drop(drop);
+            assert_eq!(chosen.top_set.unwrap().backoff_drop_percent, Some(drop));
+            assert_eq!(chosen.percent_of_one_rep_max, Some(percent));
+            assert_eq!((chosen.sets, chosen.reps), (work.sets, work.reps));
+        }
+    }
+
+    #[test]
+    fn backoff_sets_need_a_rep_left() {
+        let needed = |top_reps, backoff_reps, drop| {
+            let work = prescribe(
+                Intensity::Moderate,
+                Volume::Medium,
+                None,
+                Some(backoff_reps),
+            );
+            let choice = TopSetChoice {
+                backoff_drop_percent: Some(drop),
+                ..reps_only(Some(top_reps))
+            };
+            let (intensity, volume) = (Intensity::Moderate, Volume::Medium);
+            drop_needed(&add_top_set(work, intensity, volume, None, choice))
+        };
+        // As many reps as the top set, or one more, are fine at the same weight.
+        for reps in 1..=MAX_HEAVY_REPS {
+            assert_eq!(needed(reps, reps, 0), None);
+            assert_eq!(needed(reps, reps + 1, 0), None);
+            for backoff_reps in reps + 2..=MAX_CHOSEN_REPS {
+                let drop = needed(reps, backoff_reps, 0).unwrap();
+                assert_eq!(needed(reps, backoff_reps, drop - 1), Some(drop));
+                assert_eq!(needed(reps, backoff_reps, drop), None);
+            }
+        }
+        assert_eq!(needed(1, 5, 5), Some(7));
     }
 
     #[test]

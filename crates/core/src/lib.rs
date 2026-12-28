@@ -15,5 +15,6 @@ pub use program::{
 };
 pub use rep_range::{InvalidRepRange, MAX_REPS, RepRange};
 pub use top_set::{
-    MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSet, TopSetChoice, dropset_reps,
+    MAX_BACKOFF_DROP, MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSet, TopSetChoice,
+    dropset_reps,
 };

@@ -89,7 +89,8 @@ Light and Max weeks have no top set even when an exercise's reps are chosen. Its
 - **Long backoff sets without an exact rep count** get a drop too, from the Max curve at the middle of their range with two reps left. For a squat after a top set of five, 8–12 reps start 12% lighter. The total counts them at the bottom of their range, so any top set replaces one of them. Sets averaging more than 10 reps get no drop.
 - **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they need a volume top set of at least 8, and can't use auto. Exercises that stop at 5 reps or fewer, such as snatches, can't have a volume top set. The app says so instead of changing the choice.
 - **The number of backoff sets can be chosen for each day**, from 1 to 10. The choice replaces the calculated number, and the total reps then no longer limit it.
-- **The reps in each backoff set can be chosen for each day too**, within the exercise's suggested reps and at most 12. The week's curve gives the weight for those reps, so shorter sets are heavier. On auto, they are the exercise's chosen reps or, without those, up to the week. The size of the drop can't be chosen itself.
+- **The reps in each backoff set can be chosen for each day too**, within the exercise's suggested reps and at most 12. The week's curve gives the weight for those reps, so shorter sets are heavier. On auto, they are the exercise's chosen reps or, without those, up to the week.
+- **The size of the drop can be chosen for each day**, from 0 to 50%. It then decides the weight instead of the week's curve, and doesn't change the reps or the number of sets. The app refuses a drop that leaves less than one rep in reserve in each backoff set, going by the Max curve, and says what the smallest one is. Five reps after a single need at least 7%. As many reps as the top set are always possible at the same weight. Tiredness from set to set isn't counted, so small drops with many sets can still be too hard.
 - **Whether an exercise suits a top set is up to the user.** Snatches and cleans often fail on technique before strength runs out, which makes reps left hard to judge, but the app doesn't refuse them.
 
 A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
@@ -186,12 +187,12 @@ Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy
   "top_sets": {
     "monday": { "reps": 8, "backoff_sets": 4 },
     "wednesday": { "reps": 1 },
-    "friday": { "reps": 5, "backoff_sets": 3, "backoff_reps": 5 }
+    "friday": { "reps": 5, "backoff_sets": 3, "backoff_reps": 5, "backoff_drop_percent": 5 }
   }
 }
 ```
 
-A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. `backoff_reps`, from 1 to 12, is the reps in each backoff set, and can't be used with a volume top set. What is left out is chosen by each week's settings, or for `backoff_reps` by the exercise's `reps` if it has them, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
+A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. `backoff_reps`, from 1 to 12, is the reps in each backoff set. `backoff_drop_percent`, from 0 to 50, is how much lighter they are than the top set. Neither can be used with a volume top set. What is left out is chosen by each week's settings, or for `backoff_reps` by the exercise's `reps` if it has them, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
 
 The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 

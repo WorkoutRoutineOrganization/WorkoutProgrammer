@@ -7,7 +7,8 @@ use crate::goal::KnownExercise;
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
 use crate::top_set::{
-    MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSetChoice, add_top_set, has_top_sets,
+    MAX_BACKOFF_DROP, MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSetChoice,
+    add_top_set, drop_needed, has_top_sets,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -100,15 +101,39 @@ pub enum RequestError {
     TooManyWeeks,
     NoExercises,
     BlankName,
-    NoDays { exercise: String },
-    DuplicateExercise { exercise: String },
-    RepsOutsideRange { exercise: String, range: RepRange },
-    TopSetWithoutDay { exercise: String },
+    NoDays {
+        exercise: String,
+    },
+    DuplicateExercise {
+        exercise: String,
+    },
+    RepsOutsideRange {
+        exercise: String,
+        range: RepRange,
+    },
+    TopSetWithoutDay {
+        exercise: String,
+    },
     InvalidTopSetReps,
     InvalidBackoffSets,
-    DropsetReps { exercise: String },
-    TopSetOutsideRange { exercise: String, range: RepRange },
-    NoTopSet { exercise: String, range: RepRange },
+    InvalidBackoffDrop,
+    DropsetsNotChosen {
+        exercise: String,
+    },
+    BackoffTooHard {
+        exercise: String,
+        week: usize,
+        day: Day,
+        needed: u8,
+    },
+    TopSetOutsideRange {
+        exercise: String,
+        range: RepRange,
+    },
+    NoTopSet {
+        exercise: String,
+        range: RepRange,
+    },
 }
 
 impl fmt::Display for RequestError {
@@ -136,9 +161,22 @@ impl fmt::Display for RequestError {
                 f,
                 "Backoff sets and dropsets must be from 1 to {MAX_BACKOFF_SETS}."
             ),
-            Self::DropsetReps { exercise } => write!(
+            Self::InvalidBackoffDrop => write!(
                 f,
-                "Dropset reps for {exercise} follow from its volume topset, so they can't be chosen."
+                "Backoff sets can be at most {MAX_BACKOFF_DROP}% lighter than the top set."
+            ),
+            Self::DropsetsNotChosen { exercise } => write!(
+                f,
+                "Dropsets for {exercise} keep the weight of its volume topset, and their reps follow from it, so neither can be chosen."
+            ),
+            Self::BackoffTooHard {
+                exercise,
+                week,
+                day,
+                needed,
+            } => write!(
+                f,
+                "The backoff sets for {exercise} on {day:?} in week {week} are too hard to finish. Make them at least {needed}% lighter than the top set, or choose fewer reps."
             ),
             Self::InvalidTopSetReps => {
                 write!(f, "Top sets must have 1 to {MAX_TOP_SET_REPS} reps.")
@@ -182,25 +220,27 @@ pub fn generate_program(
     let weeks = request
         .weeks
         .iter()
-        .map(|&settings| generate_week(settings, &request.exercises, known_exercises))
-        .collect();
+        .zip(1..)
+        .map(|(&settings, week)| generate_week(settings, week, &request.exercises, known_exercises))
+        .collect::<Result<_, _>>()?;
     Ok(Program { weeks })
 }
 
+/// Plans the week with the number `week`, counted from 1.
 fn generate_week(
     settings: WeekSettings,
+    week: usize,
     exercises: &[ExercisePlan],
     known_exercises: &HashMap<String, KnownExercise>,
-) -> Week {
+) -> Result<Week, RequestError> {
     let training_days: BTreeSet<Day> = exercises
         .iter()
         .flat_map(|exercise| exercise.days.iter().copied())
         .collect();
     let workouts = training_days
         .into_iter()
-        .map(|day| Workout {
-            day,
-            exercises: exercises
+        .map(|day| {
+            let exercises = exercises
                 .iter()
                 .filter(|exercise| exercise.days.contains(&day))
                 .map(|exercise| {
@@ -220,17 +260,29 @@ fn generate_week(
                     if let Some(choice) = top_set {
                         prescription =
                             add_top_set(prescription, intensity, volume, rep_range, choice);
+                        // The calculated drop is trusted to be big enough.
+                        if choice.backoff_drop_percent.is_some()
+                            && let Some(needed) = drop_needed(&prescription)
+                        {
+                            return Err(RequestError::BackoffTooHard {
+                                exercise: name.to_owned(),
+                                week,
+                                day,
+                                needed,
+                            });
+                        }
                     }
-                    PlannedExercise {
+                    Ok(PlannedExercise {
                         name: name.to_owned(),
                         rep_range,
                         prescription,
-                    }
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, _>>()?;
+            Ok(Workout { day, exercises })
         })
-        .collect();
-    Week { settings, workouts }
+        .collect::<Result<_, _>>()?;
+    Ok(Week { settings, workouts })
 }
 
 fn validate(
@@ -303,11 +355,15 @@ fn validate_top_set(
         reps: chosen_reps,
         backoff_sets,
         backoff_reps,
+        backoff_drop_percent,
     } = choice;
-    if backoff_reps.is_some() && choice.is_volume() {
-        return Err(RequestError::DropsetReps {
+    if choice.is_volume() && (backoff_reps.is_some() || backoff_drop_percent.is_some()) {
+        return Err(RequestError::DropsetsNotChosen {
             exercise: exercise.to_owned(),
         });
+    }
+    if backoff_drop_percent.is_some_and(|drop| drop > MAX_BACKOFF_DROP) {
+        return Err(RequestError::InvalidBackoffDrop);
     }
     if backoff_sets.is_some_and(|sets| !(1..=MAX_BACKOFF_SETS).contains(&sets)) {
         return Err(RequestError::InvalidBackoffSets);
@@ -509,7 +565,7 @@ mod tests {
         let choice = |reps, backoff_sets| TopSetChoice {
             reps,
             backoff_sets,
-            backoff_reps: None,
+            ..TopSetChoice::default()
         };
         request.exercises[0].top_sets = BTreeMap::from([
             (Day::Monday, choice(Some(8), Some(3))),
@@ -548,8 +604,8 @@ mod tests {
         let mut request = request(&[("Squat", &days)]);
         let choice = |backoff_reps| TopSetChoice {
             reps: Some(1),
-            backoff_sets: None,
             backoff_reps,
+            ..TopSetChoice::default()
         };
         request.exercises[0].reps = Some(4);
         request.exercises[0].top_sets = BTreeMap::from([
@@ -589,8 +645,8 @@ mod tests {
             let mut request = request(&[(name, &[Day::Monday])]);
             let choice = TopSetChoice {
                 reps,
-                backoff_sets: None,
                 backoff_reps: Some(backoff_reps),
+                ..TopSetChoice::default()
             };
             request.exercises[0].top_sets = BTreeMap::from([(Day::Monday, choice)]);
             generate_program(&request, &known_exercises).map(|_| ())
@@ -616,7 +672,45 @@ mod tests {
         let exercise = "Squat".to_owned();
         assert_eq!(
             result("Squat", Some(8), 5),
-            Err(RequestError::DropsetReps { exercise })
+            Err(RequestError::DropsetsNotChosen { exercise })
+        );
+    }
+
+    #[test]
+    fn chosen_drops_must_leave_backoff_sets_possible() {
+        let result = |reps, backoff_reps, drop| {
+            let mut request = request(&[("Squat", &[Day::Monday])]);
+            let choice = TopSetChoice {
+                reps,
+                backoff_reps,
+                backoff_drop_percent: Some(drop),
+                ..TopSetChoice::default()
+            };
+            request.exercises[0].top_sets = BTreeMap::from([(Day::Monday, choice)]);
+            // Auto gives a top set of three in the first week and one in the second.
+            request.weeks = vec![MODERATE, HEAVY];
+            generate_program(&request, &HashMap::new()).map(|_| ())
+        };
+        let too_hard = |week, needed| {
+            Err(RequestError::BackoffTooHard {
+                exercise: "Squat".to_owned(),
+                week,
+                day: Day::Monday,
+                needed,
+            })
+        };
+        assert_eq!(result(Some(5), Some(5), 0), Ok(()));
+        assert_eq!(result(Some(1), Some(5), 5), too_hard(1, 7));
+        assert_eq!(result(Some(1), Some(5), 7), Ok(()));
+        assert_eq!(result(None, Some(4), 0), too_hard(2, 5));
+        assert_eq!(
+            result(Some(1), None, MAX_BACKOFF_DROP + 1),
+            Err(RequestError::InvalidBackoffDrop)
+        );
+        let exercise = "Squat".to_owned();
+        assert_eq!(
+            result(Some(8), None, 5),
+            Err(RequestError::DropsetsNotChosen { exercise })
         );
     }
 
@@ -630,7 +724,7 @@ mod tests {
                 TopSetChoice {
                     reps,
                     backoff_sets,
-                    backoff_reps: None,
+                    ..TopSetChoice::default()
                 },
             )]);
             generate_program(&request, &HashMap::new()).map(|_| ())

@@ -288,7 +288,7 @@ async fn a_saved_program_can_be_listed_and_opened() {
         "exercises": [
             { "name": "Snatch", "days": ["monday", "friday"] },
             { "name": "Back squat", "days": ["monday", "friday"], "reps": 8, "top_sets": {
-                "monday": { "reps": 4, "backoff_sets": 2, "backoff_reps": 6 },
+                "monday": { "reps": 4, "backoff_sets": 2, "backoff_reps": 6, "backoff_drop_percent": 10 },
                 "friday": {},
             } },
         ],

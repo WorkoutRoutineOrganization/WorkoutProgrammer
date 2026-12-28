@@ -26,10 +26,10 @@
   .name .reps { flex: 0 0 5rem; }
   .days { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .5rem; }
   .days label { padding: .25rem 0; }
-  .day-top-set { display: grid; grid-template-columns: 2.5rem 1fr 11rem 10rem; gap: .5rem; align-items: center; margin-top: .5rem; }
-  /* Dropsets have no reps to choose, and volume top sets have long names. */
+  .day-top-set { display: grid; grid-template-columns: 2.5rem 1fr 11rem 9rem 7rem; gap: .5rem; align-items: center; margin-top: .5rem; }
+  /* Dropsets have no reps or weight to choose, and volume top sets have long names. */
   .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr 11rem; }
-  @media (max-width: 36rem) {
+  @media (max-width: 45rem) {
     .day-top-set, .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr; }
     .day-top-set select { grid-column: 2; }
   }
@@ -197,6 +197,10 @@
     <select class="backoff-reps" title="The reps in each backoff set, which also set their weight. Auto uses the exercise's reps, or lets each week's settings choose.">
       <option value="">Reps each: auto</option>
     </select>
+    <select class="backoff-drop" title="How much lighter than the top set the backoff sets are. Auto gives the week's usual weight for their reps.">
+      <option value="">Drop: auto</option>
+      <option value="0">Same weight</option>
+    </select>
   </div>
 </template>
 
@@ -207,6 +211,7 @@
   const MAX_HEAVY_REPS = 5;
   const MAX_BACKOFF_SETS = 10;
   const MAX_CHOSEN_REPS = 12;
+  const MAX_BACKOFF_DROP = 50;
   const SERVER_LOST = "Couldn't reach the server. Check that it is running.";
   const $ = (id) => document.getElementById(id);
   const capitalize = (word) => word[0].toUpperCase() + word.slice(1);
@@ -262,7 +267,7 @@
   // exercise is done that day.
   function dayTopSet(day, topSet) {
     const row = $("day-template").content.firstElementChild.cloneNode(true);
-    const [top, sets, reps] = row.querySelectorAll("select");
+    const [top, sets, reps, drop] = row.querySelectorAll("select");
     row.dataset.day = day;
     row.querySelector(".day").textContent = shortDay(day);
     top.ariaLabel = `${capitalize(day)} top set`;
@@ -271,6 +276,8 @@
     for (let count = 1; count <= MAX_CHOSEN_REPS; count++) {
       reps.append(new Option(`${count} rep${count === 1 ? "" : "s"} each`, count));
     }
+    drop.ariaLabel = `${capitalize(day)} weight drop to the backoff sets`;
+    for (let percent = 1; percent <= MAX_BACKOFF_DROP; percent++) drop.append(new Option(`${percent}% lighter`, percent));
     top.addEventListener("change", () => nameBackoffSets(row));
     setTopSet(row, topSet);
     return row;
@@ -280,6 +287,7 @@
     row.querySelector(".top-set").value = topSet ? topSet.reps ?? "auto" : "";
     row.querySelector(".backoff-sets").value = topSet?.backoff_sets ?? "";
     row.querySelector(".backoff-reps").value = topSet?.backoff_reps ?? "";
+    row.querySelector(".backoff-drop").value = topSet?.backoff_drop_percent ?? "";
     nameBackoffSets(row);
   }
 
@@ -287,14 +295,17 @@
     const top = row.querySelector(".top-set").value;
     if (top === "") return undefined;
     const reps = row.querySelector(".backoff-reps");
+    const drop = row.querySelector(".backoff-drop");
     return {
       reps: Number(top) || undefined,
       backoff_sets: Number(row.querySelector(".backoff-sets").value) || undefined,
       backoff_reps: reps.hidden ? undefined : Number(reps.value) || undefined,
+      // A drop of 0 is a choice too.
+      backoff_drop_percent: drop.hidden || drop.value === "" ? undefined : Number(drop.value),
     };
   }
 
-  // Volume top sets are followed by dropsets, whose reps follow from the top set.
+  // Volume top sets are followed by dropsets, whose reps and weight follow from it.
   // Heavy ones are followed by backoff sets.
   function nameBackoffSets(row) {
     const top = row.querySelector(".top-set").value;
@@ -303,6 +314,7 @@
     const kind = isVolume ? "dropset" : "backoff set";
     sets.hidden = top === "";
     row.querySelector(".backoff-reps").hidden = top === "" || isVolume;
+    row.querySelector(".backoff-drop").hidden = top === "" || isVolume;
     sets.ariaLabel = `${capitalize(row.dataset.day)} ${kind}s`;
     for (const option of sets.options) {
       const count = option.value;
@@ -458,8 +470,8 @@
     const effort = percent === null ? "1–3 reps short of failure" : `${percent}% of 1RM`;
     const drop = top_set?.backoff_drop_percent ?? null;
     if (drop === null) return effort;
-    if (drop === 0) return "Same weight as top set, 50–66% of its reps. If more sets feel good, do them and go heavier soon";
-    return `${drop}% below top set, ${percent === null ? effort : `about ${effort}`}`;
+    if (top_set?.reps > MAX_HEAVY_REPS) return "Same weight as top set, 50–66% of its reps. If more sets feel good, do them and go heavier soon";
+    return `${drop === 0 ? "Same weight as" : `${drop}% below`} top set, ${percent === null ? effort : `about ${effort}`}`;
   }
 
   function workoutElements(workout, week, logs) {
