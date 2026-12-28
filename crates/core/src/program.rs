@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::goal::KnownExercise;
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
 use crate::top_set::{MAX_HEAVY_REPS, MAX_TOP_SET_REPS, add_top_set};
@@ -154,18 +155,18 @@ impl std::error::Error for RequestError {}
 
 /// Builds every week's workouts. Exercises keep the order they were given in.
 ///
-/// `rep_ranges` holds the suggested reps for each known exercise, by its name as
-/// written in the request, without surrounding spaces.
+/// `known_exercises` holds what is known about the exercises in the list, by their
+/// names as written in the request, without surrounding spaces.
 pub fn generate_program(
     request: &ProgramRequest,
-    rep_ranges: &HashMap<String, RepRange>,
+    known_exercises: &HashMap<String, KnownExercise>,
 ) -> Result<Program, RequestError> {
-    validate(request, rep_ranges)?;
+    validate(request, known_exercises)?;
 
     let weeks = request
         .weeks
         .iter()
-        .map(|&settings| generate_week(settings, &request.exercises, rep_ranges))
+        .map(|&settings| generate_week(settings, &request.exercises, known_exercises))
         .collect();
     Ok(Program { weeks })
 }
@@ -173,7 +174,7 @@ pub fn generate_program(
 fn generate_week(
     settings: WeekSettings,
     exercises: &[ExercisePlan],
-    rep_ranges: &HashMap<String, RepRange>,
+    known_exercises: &HashMap<String, KnownExercise>,
 ) -> Week {
     let training_days: BTreeSet<Day> = exercises
         .iter()
@@ -188,9 +189,10 @@ fn generate_week(
                 .filter(|exercise| exercise.days.contains(&day))
                 .map(|exercise| {
                     let name = exercise.name.trim();
-                    let rep_range = rep_ranges.get(name).copied();
+                    let known = known_exercises.get(name).copied();
+                    let rep_range = known.map(|known| known.rep_range);
                     let WeekSettings { intensity, volume } = settings;
-                    let mut prescription = prescribe(intensity, volume, rep_range, exercise.reps);
+                    let mut prescription = prescribe(intensity, volume, known, exercise.reps);
                     if exercise.top_set {
                         prescription = add_top_set(
                             prescription,
@@ -214,7 +216,7 @@ fn generate_week(
 
 fn validate(
     request: &ProgramRequest,
-    rep_ranges: &HashMap<String, RepRange>,
+    known_exercises: &HashMap<String, KnownExercise>,
 ) -> Result<(), RequestError> {
     if request.weeks.is_empty() {
         return Err(RequestError::NoWeeks);
@@ -241,11 +243,12 @@ fn validate(
                 exercise: name.to_owned(),
             });
         }
+        let rep_range = known_exercises.get(name).map(|known| known.rep_range);
         if exercise.top_set {
-            validate_top_set(name, exercise.top_set_reps, rep_ranges.get(name).copied())?;
+            validate_top_set(name, exercise.top_set_reps, rep_range)?;
         }
         if let Some(reps) = exercise.reps {
-            let range = rep_ranges.get(name).copied().unwrap_or(ANY_CHOSEN_REPS);
+            let range = rep_range.unwrap_or(ANY_CHOSEN_REPS);
             if reps > MAX_CHOSEN_REPS || !range.contains(reps) {
                 return Err(RequestError::RepsOutsideRange {
                     exercise: name.to_owned(),
@@ -283,6 +286,7 @@ fn validate_top_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::goal::Goal;
 
     const MODERATE: WeekSettings = WeekSettings {
         intensity: Intensity::Moderate,
@@ -292,6 +296,13 @@ mod tests {
         intensity: Intensity::Heavy,
         volume: Volume::Low,
     };
+
+    fn known(goal: Goal, min: u8, max: u8) -> KnownExercise {
+        KnownExercise {
+            goal,
+            rep_range: RepRange::new(min, max).unwrap(),
+        }
+    }
 
     fn request(exercises: &[(&str, &[Day])]) -> ProgramRequest {
         ProgramRequest {
@@ -375,13 +386,13 @@ mod tests {
     fn applies_each_exercises_rep_range() {
         let mut request = request(&[(" Curl ", &[Day::Monday]), ("Mystery", &[Day::Monday])]);
         request.weeks = vec![HEAVY];
-        let curl = RepRange::new(8, 20).unwrap();
-        let rep_ranges = HashMap::from([("Curl".to_owned(), curl)]);
+        let curl = known(Goal::Bodybuilding, 8, 20);
+        let known_exercises = HashMap::from([("Curl".to_owned(), curl)]);
 
-        let program = generate_program(&request, &rep_ranges).unwrap();
+        let program = generate_program(&request, &known_exercises).unwrap();
 
         let exercises = &program.weeks[0].workouts[0].exercises;
-        assert_eq!(exercises[0].rep_range, Some(curl));
+        assert_eq!(exercises[0].rep_range, Some(curl.rep_range));
         assert_eq!(
             exercises[0].prescription,
             prescribe(Intensity::Heavy, Volume::Low, Some(curl), None)
@@ -395,11 +406,12 @@ mod tests {
 
     #[test]
     fn chosen_reps_must_suit_the_exercise() {
-        let rep_ranges = HashMap::from([("Snatch".to_owned(), RepRange::new(1, 3).unwrap())]);
+        let known_exercises =
+            HashMap::from([("Snatch".to_owned(), known(Goal::Competition, 1, 3))]);
         let is_allowed = |name: &str, reps: u8| {
             let mut request = request(&[(name, &[Day::Monday])]);
             request.exercises[0].reps = Some(reps);
-            generate_program(&request, &rep_ranges).is_ok()
+            generate_program(&request, &known_exercises).is_ok()
         };
         assert!(is_allowed("Snatch", 3));
         assert!(!is_allowed("Snatch", 4));
@@ -438,28 +450,27 @@ mod tests {
 
     #[test]
     fn top_sets_must_suit_the_exercise() {
-        let range = |min, max| RepRange::new(min, max).unwrap();
-        let rep_ranges = HashMap::from([
-            ("Snatch".to_owned(), range(1, 3)),
-            ("Curl".to_owned(), range(8, 20)),
-            ("Calf raise".to_owned(), range(15, 30)),
+        let known_exercises = HashMap::from([
+            ("Snatch".to_owned(), known(Goal::Competition, 1, 3)),
+            ("Curl".to_owned(), known(Goal::Bodybuilding, 8, 20)),
+            ("Calf raise".to_owned(), known(Goal::Bodybuilding, 15, 30)),
         ]);
         let result = |name: &str, reps| {
             let mut request = request(&[(name, &[Day::Monday])]);
             request.exercises[0].top_set = true;
             request.exercises[0].top_set_reps = reps;
-            generate_program(&request, &rep_ranges).map(|_| ())
+            generate_program(&request, &known_exercises).map(|_| ())
         };
         let outside = |name: &str| {
             Err(RequestError::TopSetOutsideRange {
                 exercise: name.to_owned(),
-                range: rep_ranges[name],
+                range: known_exercises[name].rep_range,
             })
         };
         let none = |name: &str| {
             Err(RequestError::NoTopSet {
                 exercise: name.to_owned(),
-                range: rep_ranges[name],
+                range: known_exercises[name].rep_range,
             })
         };
         assert_eq!(result("Snatch", None), Ok(()));

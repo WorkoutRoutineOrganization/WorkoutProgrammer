@@ -69,7 +69,7 @@ async fn returns_each_week_in_order() {
     let (status, body) = post_program(json!({
         "weeks": [
             { "intensity": "heavy", "volume": "medium" },
-            { "intensity": "light", "volume": "low" },
+            { "intensity": "light", "volume": "high" },
         ],
         "exercises": [{ "name": "Snatch", "days": ["monday"] }],
     }))
@@ -99,7 +99,7 @@ async fn returns_each_week_in_order() {
         json!({
             "weeks": [
                 week("heavy", "medium", 5, 3, 84),
-                week("light", "low", 6, 3, 65),
+                week("light", "high", 6, 3, 65),
             ],
         })
     );

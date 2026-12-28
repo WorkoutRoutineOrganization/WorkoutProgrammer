@@ -58,8 +58,8 @@ async fn create_program(
 
 fn generate(database: &Database, request: &ProgramRequest) -> Result<Program, ApiError> {
     let names = request.exercises.iter().map(|plan| plan.name.as_str());
-    let rep_ranges = database.rep_ranges(names)?;
-    Ok(generate_program(request, &rep_ranges)?)
+    let known_exercises = database.known_exercises(names)?;
+    Ok(generate_program(request, &known_exercises)?)
 }
 
 async fn list_programs(
