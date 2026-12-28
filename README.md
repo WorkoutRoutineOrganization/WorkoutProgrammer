@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list, saved programs and logged top sets are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs and logged sets are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -113,14 +113,14 @@ An exercise can have a top set of 6 to 12 reps instead, for building muscle. Vol
 - **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
 - **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
 - **Volume sets the number of dropsets:** 4, 5 or 6 for low, medium and high, unless a number is chosen for the day. The week's intensity and its total reps don't change it.
-- **That number is not a limit.** The page shows it with a plus, such as 4+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself. The number done [can be logged](#logging-dropsets).
+- **That number is not a limit.** The page shows it with a plus, such as 4+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself. The number done [can be logged](#logging-dropsets-and-backoff-sets).
 - **They are only used when chosen.** Auto never gives one.
 - **The exercise's chosen reps per set are ignored** where it has a volume top set. They still apply in light weeks.
 
 General Gainz sets the method, but RPE 9, how the RPE picks the share, how the number of sets is chosen, and going past 10 reps are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
 
 ## Saved programs
-A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged top sets are kept.
+A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged sets are kept.
 
 Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
 
@@ -135,14 +135,27 @@ Known limits:
 
 - **RPE is an estimate.** In one study, summarised [here](https://frontiersin.org/articles/10.3389/fpsyg.2020.565416/full), people had about 2 more reps left than they thought when they called 1 left, and about 5 more when they called 5. Those were long sets, and guesses tend to be better with heavier loads. A 1RM worked out from one log will be rough, and hard sets will say more than easy ones.
 - **Exercises are matched by name.** "Back squat" and "Squat" have separate histories.
-- **Only completed reps can be logged**, so a failed single can't be. Backoff sets can't be logged yet.
+- **Only completed reps can be logged**, so a failed single can't be.
 
-### Logging dropsets
-After a volume top set is logged, the number of dropsets done can be logged with it. It is one number, which can go above or below the plan and be corrected at any time. Their weight and reps follow from the top set, so they aren't asked for. This is only in the API for now, not on the page.
+### Logging dropsets and backoff sets
+After a volume top set is logged, the number of dropsets done can be logged with it. After a heavy one, the same goes for its backoff sets. It is one number, which can go above or below the plan and be corrected at any time. Their weight and reps follow from the top set and the plan, so they aren't asked for. This is only in the API for now, not on the page.
 
 - **The planned number is kept with the log**, even if the program is deleted, so that the two can be compared.
 - **Not logged is different from none.** The number is empty until it is logged, and the app never assumes that the planned sets were done.
 - **Correcting the top set keeps the number.** Deleting its log deletes both.
+- **Backoff sets say less than dropsets.** Dropsets follow from the logged top set alone, but the reps and weight of backoff sets are only in the program. They are gone once it is deleted, and where the plan says 8–12 reps, the log doesn't tell how many were done.
+
+## Logging regular sets
+An exercise without a top set gets one log for all its sets in a workout, to keep phone time during training short. This also covers every exercise in Light, Light+ and Max weeks. The log has the date, the weight in kg, the number of sets done and the reps in each set. The last set's RPE and reps are optional. This is only in the API for now, not on the page.
+
+Like top set logs, these replace an earlier log of the same exercise in the same workout, belong to the exercise as well as the program, and stay when the program is deleted. The planned number of sets is kept with them.
+
+Known limits:
+
+- **Reps that fall from set to set are only partly visible.** After 10, 9 and 7 reps, the log can say 10 with 7 in the last set, but not the 9.
+- **There is one weight for all sets.** Sets at other weights can't be told apart.
+- **Bodyweight isn't included.** Pull-ups without added weight are logged at 0 kg, and assisted ones can't be logged properly.
+- **Not logged is different from skipped.** An exercise that was skipped has no log, just like one that wasn't written down.
 
 ## Layout
 - `crates/core`: the generator, with no web code
@@ -220,7 +233,7 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 }
 ```
 
-The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. It also has the `planned_dropsets`, which is `null` if the program has none there, and the `dropsets_done`, which is `null` until logged. `GET /api/programs/{id}/top-sets` lists a program's logs.
+The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. It also has the `planned_dropsets`, which is `null` if the program has none there, and the `dropsets_done`, which is `null` until logged. `planned_backoff_sets` and `backoff_sets_done` are the same for backoff sets. `GET /api/programs/{id}/top-sets` lists a program's logs.
 
 `PATCH /api/top-sets/{id}` logs how many dropsets were done after a volume top set, from 0 to 100, and returns the whole log. Send the new total each time, not the change, so that a request sent twice doesn't count twice.
 
@@ -228,4 +241,24 @@ The response adds the `dropset_reps` to do after it if it was a volume top set, 
 { "dropsets_done": 6 }
 ```
 
+After a heavy top set, send `backoff_sets_done` instead. A request has one of the two.
+
 `GET /api/top-sets?exercise=back squat` lists an exercise's logs from every program, newest first. `GET /api/top-sets/exercises` lists the names that have logs. `DELETE /api/top-sets/{id}` deletes one.
+
+`PUT /api/programs/{id}/regular-sets` logs all sets of one of a saved program's exercises without a top set, or replaces their log. `last_set_reps` and `last_set_rpe` can be left out, which also clears them in an earlier log. `weight_kg` is 0 for bodyweight alone.
+
+```json
+{
+  "week": 1,
+  "day": "monday",
+  "exercise": "Snatch",
+  "performed_on": "2026-12-21",
+  "weight_kg": 80,
+  "sets_done": 6,
+  "reps": 3,
+  "last_set_reps": 2,
+  "last_set_rpe": 9
+}
+```
+
+The response adds the `planned_sets`, the log's `id`, and the `program_id` and `program_name`. `GET /api/programs/{id}/regular-sets` lists a program's logs, and `GET /api/regular-sets?exercise=snatch` lists an exercise's logs from every program, newest first. `DELETE /api/regular-sets/{id}` deletes one.
