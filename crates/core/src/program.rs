@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::goal::KnownExercise;
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 use crate::rep_range::RepRange;
-use crate::top_set::{MAX_HEAVY_REPS, MAX_TOP_SET_REPS, add_top_set};
+use crate::top_set::{
+    MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSetChoice, add_top_set,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,7 +47,11 @@ pub struct WeekSettings {
 }
 
 /// An exercise and the days to do it on.
+///
+/// Exercises used to have one top set for all of their days. Unknown fields are
+/// refused so that such a choice isn't silently ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExercisePlan {
     pub name: String,
     pub days: BTreeSet<Day>,
@@ -53,15 +59,10 @@ pub struct ExercisePlan {
     /// choose them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reps: Option<u8>,
-    /// Whether to start with a top set and do the rest as backoff sets or dropsets.
-    /// Light and Max weeks go without.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub top_set: bool,
-    /// The reps in the top set, up to [`MAX_TOP_SET_REPS`]. More than five makes it
-    /// a volume top set, followed by dropsets of fewer reps. Left out, each week's
-    /// intensity and volume choose them. Only used with `top_set`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub top_set_reps: Option<u8>,
+    /// The top set on each day that starts with one, so that days can differ. The
+    /// other days, and all days in Light and Max weeks, go without.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub top_sets: BTreeMap<Day, TopSetChoice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -102,7 +103,9 @@ pub enum RequestError {
     NoDays { exercise: String },
     DuplicateExercise { exercise: String },
     RepsOutsideRange { exercise: String, range: RepRange },
+    TopSetWithoutDay { exercise: String },
     InvalidTopSetReps,
+    InvalidBackoffSets,
     TopSetOutsideRange { exercise: String, range: RepRange },
     NoTopSet { exercise: String, range: RepRange },
 }
@@ -123,6 +126,14 @@ impl fmt::Display for RequestError {
                 "Reps for {exercise} must be within its suggested {} to {}, and at most {MAX_CHOSEN_REPS}.",
                 range.min(),
                 range.max()
+            ),
+            Self::TopSetWithoutDay { exercise } => write!(
+                f,
+                "{exercise} has a top set on a day it isn't done. Add the day or remove the top set."
+            ),
+            Self::InvalidBackoffSets => write!(
+                f,
+                "Backoff sets and dropsets must be from 1 to {MAX_BACKOFF_SETS}."
             ),
             Self::InvalidTopSetReps => {
                 write!(f, "Top sets must have 1 to {MAX_TOP_SET_REPS} reps.")
@@ -193,14 +204,9 @@ fn generate_week(
                     let rep_range = known.map(|known| known.rep_range);
                     let WeekSettings { intensity, volume } = settings;
                     let mut prescription = prescribe(intensity, volume, known, exercise.reps);
-                    if exercise.top_set {
-                        prescription = add_top_set(
-                            prescription,
-                            intensity,
-                            volume,
-                            rep_range,
-                            exercise.top_set_reps,
-                        );
+                    if let Some(&choice) = exercise.top_sets.get(&day) {
+                        prescription =
+                            add_top_set(prescription, intensity, volume, rep_range, choice);
                     }
                     PlannedExercise {
                         name: name.to_owned(),
@@ -244,8 +250,13 @@ fn validate(
             });
         }
         let rep_range = known_exercises.get(name).map(|known| known.rep_range);
-        if exercise.top_set {
-            validate_top_set(name, exercise.top_set_reps, rep_range)?;
+        for (day, &choice) in &exercise.top_sets {
+            if !exercise.days.contains(day) {
+                return Err(RequestError::TopSetWithoutDay {
+                    exercise: name.to_owned(),
+                });
+            }
+            validate_top_set(name, choice, rep_range)?;
         }
         if let Some(reps) = exercise.reps {
             let range = rep_range.unwrap_or(ANY_CHOSEN_REPS);
@@ -260,12 +271,19 @@ fn validate(
     Ok(())
 }
 
-/// Checks that an exercise's suggested reps allow its top set.
+/// Checks one day's top set, and that the exercise's suggested reps allow it.
 fn validate_top_set(
     exercise: &str,
-    chosen_reps: Option<u8>,
+    choice: TopSetChoice,
     rep_range: Option<RepRange>,
 ) -> Result<(), RequestError> {
+    let TopSetChoice {
+        reps: chosen_reps,
+        backoff_sets,
+    } = choice;
+    if backoff_sets.is_some_and(|sets| !(1..=MAX_BACKOFF_SETS).contains(&sets)) {
+        return Err(RequestError::InvalidBackoffSets);
+    }
     if chosen_reps.is_some_and(|reps| !(1..=MAX_TOP_SET_REPS).contains(&reps)) {
         return Err(RequestError::InvalidTopSetReps);
     }
@@ -313,10 +331,16 @@ mod tests {
                     name: (*name).to_owned(),
                     days: days.iter().copied().collect(),
                     reps: None,
-                    top_set: false,
-                    top_set_reps: None,
+                    top_sets: BTreeMap::new(),
                 })
                 .collect(),
+        }
+    }
+
+    fn top_set(reps: Option<u8>) -> TopSetChoice {
+        TopSetChoice {
+            reps,
+            backoff_sets: None,
         }
     }
 
@@ -425,14 +449,16 @@ mod tests {
         let day: &[Day] = &[Day::Monday];
         let mut request = request(&[("Squat", day), ("Press", day), ("Row", day), ("Bench", day)]);
         let choices = [
-            (true, Some(8)),
-            (true, Some(2)),
-            (true, None),
-            (false, None),
+            Some(top_set(Some(8))),
+            Some(top_set(Some(2))),
+            Some(top_set(None)),
+            None,
         ];
-        for (exercise, (top_set, reps)) in request.exercises.iter_mut().zip(choices) {
-            exercise.top_set = top_set;
-            exercise.top_set_reps = reps;
+        for (exercise, choice) in request.exercises.iter_mut().zip(choices) {
+            exercise.top_sets = choice
+                .map(|choice| (Day::Monday, choice))
+                .into_iter()
+                .collect();
         }
         request.weeks = vec![MODERATE, HEAVY];
 
@@ -449,6 +475,65 @@ mod tests {
     }
 
     #[test]
+    fn each_day_has_its_own_top_set() {
+        let days = [Day::Monday, Day::Wednesday, Day::Friday, Day::Saturday];
+        let mut request = request(&[("Squat", &days)]);
+        let choice = |reps, backoff_sets| TopSetChoice { reps, backoff_sets };
+        request.exercises[0].top_sets = BTreeMap::from([
+            (Day::Monday, choice(Some(8), Some(3))),
+            (Day::Wednesday, choice(Some(1), Some(7))),
+            (Day::Friday, choice(None, None)),
+        ]);
+
+        let program = generate_program(&request, &HashMap::new()).unwrap();
+
+        let work: Vec<(Day, Option<u8>, u8)> = program.weeks[0]
+            .workouts
+            .iter()
+            .map(|workout| {
+                let work = workout.exercises[0].prescription;
+                (
+                    workout.day,
+                    work.top_set.map(|top_set| top_set.reps),
+                    work.sets,
+                )
+            })
+            .collect();
+        assert_eq!(
+            work,
+            [
+                (Day::Monday, Some(8), 3),
+                (Day::Wednesday, Some(1), 7),
+                (Day::Friday, Some(3), 5),
+                (Day::Saturday, None, 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_top_sets_that_cannot_be_done() {
+        let result = |day, backoff_sets| {
+            let mut request = request(&[("Squat", &[Day::Monday])]);
+            let reps = Some(5);
+            request.exercises[0].top_sets =
+                BTreeMap::from([(day, TopSetChoice { reps, backoff_sets })]);
+            generate_program(&request, &HashMap::new()).map(|_| ())
+        };
+        for sets in [1, MAX_BACKOFF_SETS] {
+            assert_eq!(result(Day::Monday, Some(sets)), Ok(()));
+        }
+        for sets in [0, MAX_BACKOFF_SETS + 1] {
+            let invalid = Err(RequestError::InvalidBackoffSets);
+            assert_eq!(result(Day::Monday, Some(sets)), invalid);
+        }
+        let exercise = "Squat".to_owned();
+        assert_eq!(
+            result(Day::Friday, None),
+            Err(RequestError::TopSetWithoutDay { exercise })
+        );
+    }
+
+    #[test]
     fn top_sets_must_suit_the_exercise() {
         let known_exercises = HashMap::from([
             ("Snatch".to_owned(), known(Goal::Competition, 1, 3)),
@@ -457,8 +542,7 @@ mod tests {
         ]);
         let result = |name: &str, reps| {
             let mut request = request(&[(name, &[Day::Monday])]);
-            request.exercises[0].top_set = true;
-            request.exercises[0].top_set_reps = reps;
+            request.exercises[0].top_sets = BTreeMap::from([(Day::Monday, top_set(reps))]);
             generate_program(&request, &known_exercises).map(|_| ())
         };
         let outside = |name: &str| {

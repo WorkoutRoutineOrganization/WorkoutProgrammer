@@ -4,7 +4,7 @@
 //! A top set of more than [`MAX_HEAVY_REPS`] is a volume top set, for building
 //! muscle. The sets after it are volume dropsets, with the same weight and fewer reps.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, hardest_percent};
 use crate::rep_range::RepRange;
@@ -25,6 +25,24 @@ const MIN_BACKOFF_DROP: f64 = 5.0;
 /// How many more reps should be possible after a volume top set, which is close to
 /// the most reps possible.
 const VOLUME_REPS_LEFT: u8 = 1;
+
+/// The most backoff sets or dropsets that can be chosen for a top set.
+pub const MAX_BACKOFF_SETS: u8 = 10;
+
+/// The top set to do on one day, and the sets after it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TopSetChoice {
+    /// The reps in the top set, up to [`MAX_TOP_SET_REPS`]. More than
+    /// [`MAX_HEAVY_REPS`] makes it a volume top set, followed by dropsets of fewer
+    /// reps. Left out, each week's intensity and volume choose them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reps: Option<u8>,
+    /// The number of backoff sets or dropsets after it, up to [`MAX_BACKOFF_SETS`].
+    /// Left out, each week's settings choose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backoff_sets: Option<u8>,
+}
 
 /// One set, as heavy as `rpe` allows on the day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -53,30 +71,30 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
 }
 
 /// Puts a top set before the sets in `work`, which become its backoff sets. In weeks
-/// without top sets, `work` stays as it is, even if the reps are chosen.
+/// without top sets, `work` stays as it is, whatever is chosen.
 ///
 /// The week's usual reps are moved into `rep_range`. Chosen reps should already be
 /// within it.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
 /// fewer backoff sets, but at least one. A volume top set replaces `work` with
-/// [`volume_sets`] instead.
+/// [`volume_sets`] instead. A chosen number of backoff sets is used as it is.
 pub(crate) fn add_top_set(
     work: Prescription,
     intensity: Intensity,
     volume: Volume,
     rep_range: Option<RepRange>,
-    chosen_reps: Option<u8>,
+    choice: TopSetChoice,
 ) -> Prescription {
     let Some(usual_reps) = usual_reps(intensity, volume) else {
         return work;
     };
-    let mut reps = chosen_reps.unwrap_or(usual_reps);
+    let mut reps = choice.reps.unwrap_or(usual_reps);
     if let Some(range) = rep_range {
         reps = reps.clamp(range.min(), range.max());
     }
     if reps > MAX_HEAVY_REPS {
-        return volume_sets(volume, reps);
+        return volume_sets(volume, reps, choice.backoff_sets);
     }
     let percent = hardest_percent(reps + REPS_LEFT).round();
     let backoff_drop = backoff_percent(&work).map(|backoff| {
@@ -90,7 +108,8 @@ pub(crate) fn add_top_set(
         .or(work.flexible_reps.map(RepRange::min))
         .unwrap_or(1);
     let total_reps = u16::from(work.sets) * u16::from(backoff_reps);
-    let sets = total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps);
+    let usual_sets = total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps);
+    let sets = choice.backoff_sets.unwrap_or(usual_sets.max(1) as u8);
 
     Prescription {
         top_set: Some(TopSet {
@@ -99,7 +118,7 @@ pub(crate) fn add_top_set(
             percent_of_one_rep_max: percent as u8,
             backoff_drop_percent: backoff_drop.map(|drop| drop as u8),
         }),
-        sets: sets.max(1) as u8,
+        sets,
         percent_of_one_rep_max: work
             .percent_of_one_rep_max
             .and(backoff_drop)
@@ -111,9 +130,9 @@ pub(crate) fn add_top_set(
 /// A volume top set and its dropsets, as in Cody Lefever's General Gainz. The
 /// dropsets keep the top set's weight and drop its reps instead.
 ///
-/// Volume alone sets how many to do. That isn't a limit: more are fine if they feel
+/// Volume alone sets how many to do, unless `chosen_sets` does. That isn't a limit: more are fine if they feel
 /// good, which is a sign that the weight can go up soon.
-fn volume_sets(volume: Volume, reps: u8) -> Prescription {
+fn volume_sets(volume: Volume, reps: u8, chosen_sets: Option<u8>) -> Prescription {
     let rpe = 10 - VOLUME_REPS_LEFT;
     let percent = hardest_percent(reps + VOLUME_REPS_LEFT).round() as u8;
     let dropset_reps = dropset_reps(reps, f64::from(rpe));
@@ -124,11 +143,11 @@ fn volume_sets(volume: Volume, reps: u8) -> Prescription {
             percent_of_one_rep_max: percent,
             backoff_drop_percent: Some(0),
         }),
-        sets: match volume {
+        sets: chosen_sets.unwrap_or(match volume {
             Volume::Low => 4,
             Volume::Medium => 5,
             Volume::High => 6,
-        },
+        }),
         reps: Some(dropset_reps),
         flexible_reps: None,
         percent_of_one_rep_max: Some(percent),
@@ -174,6 +193,13 @@ mod tests {
         Some(RepRange::new(min, max).unwrap())
     }
 
+    fn reps_only(reps: Option<u8>) -> TopSetChoice {
+        TopSetChoice {
+            reps,
+            backoff_sets: None,
+        }
+    }
+
     fn with_top_set(
         intensity: Intensity,
         volume: Volume,
@@ -185,7 +211,7 @@ mod tests {
             rep_range,
         });
         let work = prescribe(intensity, volume, exercise, None);
-        add_top_set(work, intensity, volume, rep_range, chosen_reps)
+        add_top_set(work, intensity, volume, rep_range, reps_only(chosen_reps))
     }
 
     #[test]
@@ -256,7 +282,14 @@ mod tests {
         let sets = VOLUMES.map(|volume| {
             let work = prescribe(Intensity::Moderate, volume, Some(snatch), None);
             let rep_range = Some(snatch.rep_range);
-            add_top_set(work, Intensity::Moderate, volume, rep_range, None).sets
+            add_top_set(
+                work,
+                Intensity::Moderate,
+                volume,
+                rep_range,
+                TopSetChoice::default(),
+            )
+            .sets
         });
         assert_eq!(sets, [3, 4, 5]);
     }
@@ -265,7 +298,13 @@ mod tests {
     fn a_single_set_stays_as_a_backoff_set() {
         let work = prescribe(Intensity::HeavyPlus, Volume::Low, None, Some(12));
         assert_eq!(work.sets, 1);
-        let work = add_top_set(work, Intensity::HeavyPlus, Volume::Low, None, None);
+        let work = add_top_set(
+            work,
+            Intensity::HeavyPlus,
+            Volume::Low,
+            None,
+            TopSetChoice::default(),
+        );
         assert_eq!((work.sets, work.reps), (1, Some(12)));
     }
 
@@ -343,6 +382,23 @@ mod tests {
                     assert!(top_set.backoff_drop_percent.unwrap() >= 5, "{work:?}");
                     assert!(work.percent_of_one_rep_max.unwrap() < top_set.percent_of_one_rep_max);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn chosen_backoff_sets_change_only_their_number() {
+        let (intensity, volume) = (Intensity::Moderate, Volume::High);
+        let work = prescribe(intensity, volume, None, None);
+        for reps in [Some(1), Some(5), Some(8), None] {
+            let usual = add_top_set(work, intensity, volume, None, reps_only(reps));
+            for sets in [1, MAX_BACKOFF_SETS] {
+                let choice = TopSetChoice {
+                    reps,
+                    backoff_sets: Some(sets),
+                };
+                let chosen = add_top_set(work, intensity, volume, None, choice);
+                assert_eq!(chosen, Prescription { sets, ..usual });
             }
         }
     }

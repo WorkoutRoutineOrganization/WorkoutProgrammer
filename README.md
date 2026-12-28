@@ -1,7 +1,7 @@
 # WorkoutProgrammer
 A rewrite of the workoutroutinegenerator as an application
 
-It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, and the days and top set for each exercise. Every week has the same exercises on the same days. Sets, reps and percentages follow from these, within the suggested reps for each exercise.
+It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, the days for each exercise, and the top set for each of those days. Every week has the same exercises on the same days. Sets, reps and percentages follow from these, within the suggested reps for each exercise.
 
 ## Run it
 With [Rust](https://rustup.rs) installed:
@@ -71,7 +71,7 @@ The percentages are of the exercise's own 1RM. Pulls are usually loaded from the
 ## Top sets and backoff sets
 An exercise can start with a top set, which is one heavy set of 1 to 5 reps. The rest of its sets are then backoff sets. Longer top sets are [volume top sets](#volume-top-sets-and-dropsets).
 
-Each exercise has its own top set, so one can have a heavy top set and another a volume top set in the same week. The choice applies to every week of the program. An exercise can also leave the reps to auto, where each week's settings choose:
+Each day of each exercise has its own top set, so squats can have a volume top set on Monday, a heavy single on Wednesday and none on Friday. The choices apply to every week of the program. A day can also leave the reps to auto, where each week's settings choose:
 
 | Week | Top set | Guide weight |
 |---|---|---|
@@ -88,9 +88,17 @@ Light and Max weeks have no top set even when an exercise's reps are chosen. Its
 - **The top set's reps count toward the exercise's total**, so longer top sets leave fewer backoff sets, but always at least one. Instead of 5 × 3, a heavy, medium-volume week has 4 × 3 after a single, and 3 × 3 after a five.
 - **Long backoff sets without an exact rep count** get a drop too, from the Max curve at the middle of their range with two reps left. For a squat after a top set of five, 8–12 reps start 12% lighter. The total counts them at the bottom of their range, so any top set replaces one of them. Sets averaging more than 10 reps get no drop.
 - **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they need a volume top set of at least 8, and can't use auto. Exercises that stop at 5 reps or fewer, such as snatches, can't have a volume top set. The app says so instead of changing the choice.
+- **The number of backoff sets can be chosen for each day**, from 1 to 10. The choice replaces the calculated number, and the total reps then no longer limit it. Their reps and weight still follow from the week and the exercise's chosen reps, so they only differ between days where the top set does.
 - **Whether an exercise suits a top set is up to the user.** Snatches and cleans often fail on technique before strength runs out, which makes reps left hard to judge, but the app doesn't refuse them.
 
 A small, exploratory [study of powerlifters](https://pmc.ncbi.nlm.nih.gov/articles/PMC8435792/) compared a single at RPE 9–9.5 alone with the same single followed by 2 × 3 at 80% of it. The group with backoff sets gained more. [Another study](https://openrepository.aut.ac.nz/bitstream/10292/12177/2/RPE%20volume%20autoregulation.pdf) used backoff sets 2–6% lighter than the top set. RPE 8, how the drop is chosen and how sets are counted are this project's choices.
+
+### Different work on different days
+Changing the work from day to day within a week is called daily undulating periodization. [A meta-analysis](https://pubmed.ncbi.nlm.nih.gov/35044672/) of studies with equal volume found that undulating programs raised the 1RM more than linear ones. The difference was only seen in trained people, where it was borderline (effect size 0.61, 95% confidence interval 0.00 to 1.22). Muscle growth was the same.
+
+The order of the days may matter too. In [a six-week study of 18 powerlifters](https://pubmed.ncbi.nlm.nih.gov/26332783/), hypertrophy, power, strength gave a larger bench press gain than hypertrophy, strength, power, but no clear difference in the squat or deadlift. The app doesn't suggest an order.
+
+Only the top set and the number of sets after it differ between days here. The intensity and volume are still set for the whole week, so in light weeks every day is light and has no top set.
 
 ### Volume top sets and dropsets
 An exercise can have a top set of 6 to 12 reps instead, for building muscle. Volume dropsets follow it, as in Cody Lefever's [General Gainz](https://swoleateveryheight.blogspot.com/2022/01/), where they are also called half-sets. They keep the top set's weight and drop its reps:
@@ -104,8 +112,8 @@ An exercise can have a top set of 6 to 12 reps instead, for building muscle. Vol
 
 - **The top set is close to a rep max.** It aims for RPE 9, which is one rep left. The guide weight is the Max curve's value for one more rep than the set has.
 - **Dropsets have 50–66% of the reps done in the top set**, depending on its RPE: half at RPE 10, about 58% at RPE 9, and two thirds at RPE 8 or less, in whole reps. The plan assumes RPE 9. Logging the top set gives the reps for what was actually done.
-- **Volume sets the number of dropsets:** 4, 5 or 6 for low, medium and high. The week's intensity and its total reps don't change it.
-- **That number is not a limit.** The page shows it as 4+, 5+ or 6+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself. The number done [can be logged](#logging-dropsets).
+- **Volume sets the number of dropsets:** 4, 5 or 6 for low, medium and high, unless a number is chosen for the day. The week's intensity and its total reps don't change it.
+- **That number is not a limit.** The page shows it with a plus, such as 4+. If more sets feel good, do them, and expect to go heavier soon. The app doesn't raise the weight by itself. The number done [can be logged](#logging-dropsets).
 - **They are only used when chosen.** Auto never gives one.
 - **The exercise's chosen reps per set are ignored** where it has a volume top set. They still apply in light weeks.
 
@@ -116,7 +124,7 @@ A program is saved under a name, and saved programs can be opened again from the
 
 Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
 
-Older programs were saved with top set reps for each week. When every week has the same, the form gives them to the exercises. Otherwise it sets those exercises to auto and says so.
+Older programs were saved with one top set for all of an exercise's days, and the form gives it to each day. The oldest have top set reps for each week. When every week has the same, the form uses them for each day. Otherwise it sets those top sets to auto and says so.
 
 ## Logging top sets
 In a saved program, each top set can be logged with its date, weight in kg, reps done and RPE. RPE can be in half steps. Logging the same top set again replaces its earlier log.
@@ -155,7 +163,20 @@ After a volume top set is logged, the number of dropsets done can be logged with
 }
 ```
 
-Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `"top_set": true` to start with a top set. Its `top_set_reps`, from 1 to 12, are chosen by each week's settings if left out. More than 5 gives a volume top set and dropsets. A request that can't be used returns an `error` message.
+Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy_plus` or `max`. Volume is `low`, `medium` or `high`. An exercise can also have its `reps` per set, and `top_sets` for the days that start with a top set:
+
+```json
+{
+  "name": "Back squat",
+  "days": ["monday", "wednesday", "friday"],
+  "top_sets": {
+    "monday": { "reps": 8, "backoff_sets": 4 },
+    "wednesday": { "reps": 1 }
+  }
+}
+```
+
+A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. Each week's settings choose either one if it is left out, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
 
 The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 

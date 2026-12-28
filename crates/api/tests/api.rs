@@ -109,7 +109,7 @@ async fn returns_each_week_in_order() {
 async fn returns_top_sets_before_the_backoff_sets() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "moderate", "volume": "low" }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": 2 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": 2 } } }],
     }))
     .await;
 
@@ -132,7 +132,7 @@ async fn returns_top_sets_before_the_backoff_sets() {
 async fn returns_volume_top_sets_before_the_dropsets() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "moderate", "volume": "high" }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": 8 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": 8 } } }],
     }))
     .await;
 
@@ -155,12 +155,24 @@ async fn returns_volume_top_sets_before_the_dropsets() {
 async fn refuses_top_set_reps_on_a_week() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "heavy", "volume": "medium", "top_set_reps": 3 }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"] }],
     }))
     .await;
 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body["error"].as_str().unwrap().contains("top_set_reps"));
+}
+
+#[tokio::test]
+async fn refuses_one_top_set_for_all_days() {
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+    }))
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body["error"].as_str().unwrap().contains("top_set"));
 }
 
 #[tokio::test]
@@ -275,7 +287,10 @@ async fn a_saved_program_can_be_listed_and_opened() {
         ],
         "exercises": [
             { "name": "Snatch", "days": ["monday", "friday"] },
-            { "name": "Back squat", "days": ["friday"], "reps": 8, "top_set": true, "top_set_reps": 4 },
+            { "name": "Back squat", "days": ["monday", "friday"], "reps": 8, "top_sets": {
+                "monday": { "reps": 4, "backoff_sets": 2 },
+                "friday": {},
+            } },
         ],
     });
     let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;
@@ -448,7 +463,7 @@ async fn save_with_top_set_reps(app: Router, name: &str, reps: u8) -> String {
     let settings = json!({
         "weeks": [{ "intensity": "heavy", "volume": "medium" }],
         "exercises": [
-            { "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": reps },
+            { "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": reps } } },
             { "name": "Snatch", "days": ["monday"] },
         ],
     });
