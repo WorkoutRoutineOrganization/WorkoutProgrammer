@@ -2,14 +2,16 @@
 
 mod database;
 mod exercises;
+mod logs;
 mod programs;
+mod regular_sets;
 mod top_sets;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
@@ -17,8 +19,10 @@ use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
 pub use database::Database;
 pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
+pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
-pub use top_sets::{DropsetsDone, LogError, MAX_DROPSETS, MAX_WEIGHT_KG, NewTopSetLog, TopSetLog};
+pub use regular_sets::{NewRegularSetLog, RegularSetLog};
+pub use top_sets::{NewTopSetLog, SetsDone, TopSetLog};
 
 const PAGE: &str = include_str!("../../../frontend/index.html");
 
@@ -42,8 +46,14 @@ pub fn app(database: Database) -> Router {
         .route("/api/top-sets/exercises", get(list_logged_exercises))
         .route(
             "/api/top-sets/{id}",
-            patch(log_dropsets).delete(delete_top_set_log),
+            patch(log_sets_done).delete(delete_top_set_log),
         )
+        .route(
+            "/api/programs/{id}/regular-sets",
+            get(list_program_regular_sets).put(log_regular_sets),
+        )
+        .route("/api/regular-sets", get(list_exercise_regular_sets))
+        .route("/api/regular-sets/{id}", delete(delete_regular_set_log))
         .with_state(database)
 }
 
@@ -157,14 +167,14 @@ async fn list_logged_exercises(
     Ok(Json(names))
 }
 
-async fn log_dropsets(
+async fn log_sets_done(
     State(database): State<Database>,
     id: Result<Path<i64>, PathRejection>,
-    done: Result<Json<DropsetsDone>, JsonRejection>,
+    done: Result<Json<SetsDone>, JsonRejection>,
 ) -> Result<Json<TopSetLog>, ApiError> {
     let Path(id) = id?;
     let Json(done) = done?;
-    let log = run_blocking(move || Ok(database.log_dropsets(id, &done)?)).await?;
+    let log = run_blocking(move || Ok(database.log_sets_done(id, &done)?)).await?;
     Ok(Json(log))
 }
 
@@ -174,6 +184,47 @@ async fn delete_top_set_log(
 ) -> Result<StatusCode, ApiError> {
     let Path(id) = id?;
     if run_blocking(move || Ok(database.delete_top_set_log(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(LogError::NoLog.into())
+    }
+}
+
+async fn list_program_regular_sets(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<Vec<RegularSetLog>>, ApiError> {
+    let Path(id) = id?;
+    let logs = run_blocking(move || Ok(database.program_regular_sets(id)?)).await?;
+    Ok(Json(logs))
+}
+
+async fn log_regular_sets(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    new: Result<Json<NewRegularSetLog>, JsonRejection>,
+) -> Result<Json<RegularSetLog>, ApiError> {
+    let Path(id) = id?;
+    let Json(new) = new?;
+    let log = run_blocking(move || Ok(database.log_regular_sets(id, &new)?)).await?;
+    Ok(Json(log))
+}
+
+async fn list_exercise_regular_sets(
+    State(database): State<Database>,
+    query: Result<Query<ExerciseQuery>, QueryRejection>,
+) -> Result<Json<Vec<RegularSetLog>>, ApiError> {
+    let Query(query) = query?;
+    let logs = run_blocking(move || Ok(database.exercise_regular_sets(&query.exercise)?)).await?;
+    Ok(Json(logs))
+}
+
+async fn delete_regular_set_log(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_regular_set_log(id)?)).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(LogError::NoLog.into())
@@ -284,14 +335,19 @@ impl From<LogError> for ApiError {
         let status = match error {
             LogError::Database(error) => return error.into(),
             LogError::NoProgram => return Self::no_program(),
-            LogError::NoTopSet | LogError::NoLog => StatusCode::NOT_FOUND,
+            LogError::NoTopSet | LogError::NoRegularSets | LogError::NoLog => StatusCode::NOT_FOUND,
             LogError::InvalidDate
             | LogError::FutureDate
             | LogError::InvalidWeight
+            | LogError::InvalidRegularWeight
+            | LogError::InvalidSets
             | LogError::InvalidReps
             | LogError::InvalidRpe
             | LogError::NoDropsets
-            | LogError::InvalidDropsets => StatusCode::UNPROCESSABLE_ENTITY,
+            | LogError::InvalidDropsets
+            | LogError::NoBackoffSets
+            | LogError::NotOneCount
+            | LogError::InvalidBackoffSets => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {
             status,
