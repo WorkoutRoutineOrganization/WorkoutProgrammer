@@ -42,6 +42,23 @@ pub struct TopSetChoice {
     /// Left out, each week's settings choose it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backoff_sets: Option<u8>,
+    /// The reps in each backoff set, which also set their weight. Left out, they are
+    /// the exercise's chosen reps or, without those, up to the week's settings. A
+    /// volume top set can't have them, because its dropsets follow from its own reps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backoff_reps: Option<u8>,
+}
+
+impl TopSetChoice {
+    /// Whether it is certain to be a volume top set. Auto never gives one.
+    pub(crate) fn is_volume(self) -> bool {
+        self.reps.is_some_and(|reps| reps > MAX_HEAVY_REPS)
+    }
+}
+
+/// Whether a week has top sets for the exercises that ask for one.
+pub(crate) fn has_top_sets(intensity: Intensity, volume: Volume) -> bool {
+    usual_reps(intensity, volume).is_some()
 }
 
 /// One set, as heavy as `rpe` allows on the day.
@@ -71,7 +88,7 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
 }
 
 /// Puts a top set before the sets in `work`, which become its backoff sets. In weeks
-/// without top sets, `work` stays as it is, whatever is chosen.
+/// without top sets, `work` stays as it is, whatever is chosen. Chosen backoff reps should already be in `work`.
 ///
 /// The week's usual reps are moved into `rep_range`. Chosen reps should already be
 /// within it.
@@ -196,7 +213,7 @@ mod tests {
     fn reps_only(reps: Option<u8>) -> TopSetChoice {
         TopSetChoice {
             reps,
-            backoff_sets: None,
+            ..TopSetChoice::default()
         }
     }
 
@@ -396,6 +413,7 @@ mod tests {
                 let choice = TopSetChoice {
                     reps,
                     backoff_sets: Some(sets),
+                    backoff_reps: None,
                 };
                 let chosen = add_top_set(work, intensity, volume, None, choice);
                 assert_eq!(chosen, Prescription { sets, ..usual });

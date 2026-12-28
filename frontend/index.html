@@ -26,10 +26,12 @@
   .name .reps { flex: 0 0 5rem; }
   .days { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .5rem; }
   .days label { padding: .25rem 0; }
-  .day-top-set { display: grid; grid-template-columns: 2.5rem 1fr 11rem; gap: .5rem; align-items: center; margin-top: .5rem; }
-  @media (max-width: 30rem) {
-    .day-top-set { grid-template-columns: 2.5rem 1fr; }
-    .day-top-set .backoff-sets { grid-column: 2; }
+  .day-top-set { display: grid; grid-template-columns: 2.5rem 1fr 11rem 10rem; gap: .5rem; align-items: center; margin-top: .5rem; }
+  /* Dropsets have no reps to choose, and volume top sets have long names. */
+  .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr 11rem; }
+  @media (max-width: 36rem) {
+    .day-top-set, .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr; }
+    .day-top-set select { grid-column: 2; }
   }
   .inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
   .inline label { flex: 1 1 12rem; min-width: 0; }
@@ -192,6 +194,9 @@
     <select class="backoff-sets" title="Auto lets each week's settings choose. You can always do more dropsets than planned.">
       <option value="">Auto</option>
     </select>
+    <select class="backoff-reps" title="The reps in each backoff set, which also set their weight. Auto uses the exercise's reps, or lets each week's settings choose.">
+      <option value="">Reps each: auto</option>
+    </select>
   </div>
 </template>
 
@@ -201,6 +206,7 @@
   // Longer top sets are volume top sets, followed by dropsets.
   const MAX_HEAVY_REPS = 5;
   const MAX_BACKOFF_SETS = 10;
+  const MAX_CHOSEN_REPS = 12;
   const SERVER_LOST = "Couldn't reach the server. Check that it is running.";
   const $ = (id) => document.getElementById(id);
   const capitalize = (word) => word[0].toUpperCase() + word.slice(1);
@@ -252,15 +258,19 @@
     return row;
   }
 
-  // One day's top set and the number of sets after it. It is only shown when the
+  // One day's top set and the sets after it. It is only shown when the
   // exercise is done that day.
   function dayTopSet(day, topSet) {
     const row = $("day-template").content.firstElementChild.cloneNode(true);
-    const [top, sets] = row.querySelectorAll("select");
+    const [top, sets, reps] = row.querySelectorAll("select");
     row.dataset.day = day;
     row.querySelector(".day").textContent = shortDay(day);
     top.ariaLabel = `${capitalize(day)} top set`;
     for (let count = 1; count <= MAX_BACKOFF_SETS; count++) sets.append(new Option("", count));
+    reps.ariaLabel = `${capitalize(day)} reps in each backoff set`;
+    for (let count = 1; count <= MAX_CHOSEN_REPS; count++) {
+      reps.append(new Option(`${count} rep${count === 1 ? "" : "s"} each`, count));
+    }
     top.addEventListener("change", () => nameBackoffSets(row));
     setTopSet(row, topSet);
     return row;
@@ -269,24 +279,30 @@
   function setTopSet(row, topSet) {
     row.querySelector(".top-set").value = topSet ? topSet.reps ?? "auto" : "";
     row.querySelector(".backoff-sets").value = topSet?.backoff_sets ?? "";
+    row.querySelector(".backoff-reps").value = topSet?.backoff_reps ?? "";
     nameBackoffSets(row);
   }
 
   function readTopSet(row) {
     const top = row.querySelector(".top-set").value;
     if (top === "") return undefined;
+    const reps = row.querySelector(".backoff-reps");
     return {
       reps: Number(top) || undefined,
       backoff_sets: Number(row.querySelector(".backoff-sets").value) || undefined,
+      backoff_reps: reps.hidden ? undefined : Number(reps.value) || undefined,
     };
   }
 
-  // Volume top sets are followed by dropsets, and heavy ones by backoff sets.
+  // Volume top sets are followed by dropsets, whose reps follow from the top set.
+  // Heavy ones are followed by backoff sets.
   function nameBackoffSets(row) {
     const top = row.querySelector(".top-set").value;
     const sets = row.querySelector(".backoff-sets");
-    const kind = Number(top) > MAX_HEAVY_REPS ? "dropset" : "backoff set";
+    const isVolume = Number(top) > MAX_HEAVY_REPS;
+    const kind = isVolume ? "dropset" : "backoff set";
     sets.hidden = top === "";
+    row.querySelector(".backoff-reps").hidden = top === "" || isVolume;
     sets.ariaLabel = `${capitalize(row.dataset.day)} ${kind}s`;
     for (const option of sets.options) {
       const count = option.value;
