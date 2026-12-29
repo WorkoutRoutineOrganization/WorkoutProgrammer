@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list, saved programs and logged sets are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs, logged sets and 1RMs are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -159,6 +159,16 @@ Known limits:
 - **Bodyweight isn't included.** Pull-ups without added weight are logged at 0 kg, and assisted ones can't be logged properly.
 - **Not logged is different from skipped.** An exercise that was skipped has no log, just like one that wasn't written down.
 
+## Your 1RMs
+A 1RM can be saved for each exercise, so that an app can show the plan's percentages in kg. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
+
+The user enters it. It isn't worked out from logged sets, and logging a heavier set doesn't change it. Programs still store only percentages, so a new 1RM applies to every program at once. Saving one replaces the exercise's earlier one, without keeping a history.
+
+Known limits:
+
+- **A tested 1RM isn't exact.** In [a review of repeated tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), results typically varied by 4.2% (the median coefficient of variation). The weights are a guide, and the RPE decides the real one for top sets.
+- **Each exercise needs its own.** A front squat doesn't use the back squat's 1RM, and pulls don't use the snatch's or clean's.
+
 ## Layout
 - `crates/core`: the generator, with no web code
 - `crates/api`: the HTTP API and the database, which also serves the page
@@ -265,3 +275,11 @@ After a heavy top set, send `backoff_sets_done` instead. A request has one of th
 ```
 
 The response adds the `planned_sets`, the log's `id`, and the `program_id` and `program_name`. `GET /api/programs/{id}/regular-sets` lists a program's logs, and `GET /api/regular-sets?exercise=snatch` lists an exercise's logs from every program, newest first. `DELETE /api/regular-sets/{id}` deletes one.
+
+`PUT /api/one-rep-maxes` saves an exercise's 1RM, or replaces it. The weight must be more than 0 and at most 1000 kg.
+
+```json
+{ "exercise": "Back squat", "weight_kg": 150 }
+```
+
+The response adds the `updated_at` time in UTC. `GET /api/one-rep-maxes` lists all of them by name, and `DELETE /api/one-rep-maxes?exercise=back squat` deletes one.

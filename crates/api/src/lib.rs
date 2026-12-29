@@ -3,6 +3,7 @@
 mod database;
 mod exercises;
 mod logs;
+mod one_rep_maxes;
 mod programs;
 mod regular_sets;
 mod top_sets;
@@ -20,6 +21,7 @@ use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 pub use database::Database;
 pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
 pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
+pub use one_rep_maxes::{NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 pub use regular_sets::{NewRegularSetLog, RegularSetLog};
 pub use top_sets::{NewTopSetLog, SetsDone, TopSetLog};
@@ -54,6 +56,12 @@ pub fn app(database: Database) -> Router {
         )
         .route("/api/regular-sets", get(list_exercise_regular_sets))
         .route("/api/regular-sets/{id}", delete(delete_regular_set_log))
+        .route(
+            "/api/one-rep-maxes",
+            get(list_one_rep_maxes)
+                .put(set_one_rep_max)
+                .delete(delete_one_rep_max),
+        )
         .with_state(database)
 }
 
@@ -231,6 +239,32 @@ async fn delete_regular_set_log(
     }
 }
 
+async fn list_one_rep_maxes(
+    State(database): State<Database>,
+) -> Result<Json<Vec<OneRepMax>>, ApiError> {
+    let maxes = run_blocking(move || Ok(database.one_rep_maxes()?)).await?;
+    Ok(Json(maxes))
+}
+
+async fn set_one_rep_max(
+    State(database): State<Database>,
+    new: Result<Json<NewOneRepMax>, JsonRejection>,
+) -> Result<Json<OneRepMax>, ApiError> {
+    let Json(new) = new?;
+    let max = run_blocking(move || Ok(database.set_one_rep_max(&new)?)).await?;
+    Ok(Json(max))
+}
+
+/// Succeeds even without a 1RM to delete, because the result is the same.
+async fn delete_one_rep_max(
+    State(database): State<Database>,
+    query: Result<Query<ExerciseQuery>, QueryRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Query(query) = query?;
+    run_blocking(move || Ok(database.delete_one_rep_max(&query.exercise)?)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 struct SearchQuery {
     #[serde(default)]
@@ -352,6 +386,20 @@ impl From<LogError> for ApiError {
         Self {
             status,
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<OneRepMaxError> for ApiError {
+    fn from(error: OneRepMaxError) -> Self {
+        match error {
+            OneRepMaxError::Database(error) => error.into(),
+            OneRepMaxError::BlankName
+            | OneRepMaxError::LongName
+            | OneRepMaxError::InvalidWeight => Self {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                message: error.to_string(),
+            },
         }
     }
 }
