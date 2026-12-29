@@ -109,7 +109,7 @@ async fn returns_each_week_in_order() {
 async fn returns_top_sets_before_the_backoff_sets() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "moderate", "volume": "low" }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": 2 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": 2 } } }],
     }))
     .await;
 
@@ -132,7 +132,7 @@ async fn returns_top_sets_before_the_backoff_sets() {
 async fn returns_volume_top_sets_before_the_dropsets() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "moderate", "volume": "high" }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": 8 }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": 8 } } }],
     }))
     .await;
 
@@ -155,12 +155,24 @@ async fn returns_volume_top_sets_before_the_dropsets() {
 async fn refuses_top_set_reps_on_a_week() {
     let (status, body) = post_program(json!({
         "weeks": [{ "intensity": "heavy", "volume": "medium", "top_set_reps": 3 }],
-        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"] }],
     }))
     .await;
 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body["error"].as_str().unwrap().contains("top_set_reps"));
+}
+
+#[tokio::test]
+async fn refuses_one_top_set_for_all_days() {
+    let (status, body) = post_program(json!({
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+        "exercises": [{ "name": "Back squat", "days": ["monday"], "top_set": true }],
+    }))
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body["error"].as_str().unwrap().contains("top_set"));
 }
 
 #[tokio::test]
@@ -275,7 +287,10 @@ async fn a_saved_program_can_be_listed_and_opened() {
         ],
         "exercises": [
             { "name": "Snatch", "days": ["monday", "friday"] },
-            { "name": "Back squat", "days": ["friday"], "reps": 8, "top_set": true, "top_set_reps": 4 },
+            { "name": "Back squat", "days": ["monday", "friday"], "reps": 8, "top_sets": {
+                "monday": { "reps": 4, "backoff_sets": 2, "backoff_reps": 6, "backoff_drop_percent": 10 },
+                "friday": {},
+            } },
         ],
     });
     let (_, program) = post(app.clone(), "/api/program", settings.clone()).await;
@@ -448,7 +463,7 @@ async fn save_with_top_set_reps(app: Router, name: &str, reps: u8) -> String {
     let settings = json!({
         "weeks": [{ "intensity": "heavy", "volume": "medium" }],
         "exercises": [
-            { "name": "Back squat", "days": ["monday"], "top_set": true, "top_set_reps": reps },
+            { "name": "Back squat", "days": ["monday"], "top_sets": { "monday": { "reps": reps } } },
             { "name": "Snatch", "days": ["monday"] },
         ],
     });
@@ -698,7 +713,7 @@ async fn sets_without_exact_reps_or_added_weight_can_be_logged() {
         "exercises": [
             { "name": "Pull-up", "days": ["friday"] },
             // Light weeks have no top set, even for exercises that have one elsewhere.
-            { "name": "Back squat", "days": ["friday"], "top_set": true },
+            { "name": "Back squat", "days": ["friday"], "top_sets": { "friday": {} } },
         ],
     });
     let new = json!({ "name": "Base", "settings": settings });
@@ -719,6 +734,61 @@ async fn sets_without_exact_reps_or_added_weight_can_be_logged() {
     assert_eq!(logs[0]["planned_sets"], 3);
     assert_eq!(logs[0]["last_set_reps"], 7);
     assert_eq!(logs[1]["planned_sets"], 6);
+}
+
+#[tokio::test]
+async fn days_with_different_work_are_logged_separately() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [{ "intensity": "moderate", "volume": "medium" }],
+        "exercises": [{
+            "name": "Back squat",
+            "days": ["monday", "wednesday", "friday"],
+            "top_sets": {
+                "monday": { "reps": 8, "backoff_sets": 3 },
+                "wednesday": { "reps": 1, "backoff_sets": 7 },
+            },
+        }],
+    });
+    let new = json!({ "name": "Undulating", "settings": settings });
+    let (_, saved) = post(app.clone(), "/api/programs", new).await;
+    let program = format!("/api/programs/{}", saved["id"]);
+    let top_sets = format!("{program}/top-sets");
+    let regular_sets = format!("{program}/regular-sets");
+
+    // The chosen numbers are the planned ones, and each day counts its own kind.
+    for (day, dropsets, backoff_sets, count) in [
+        ("monday", json!(3), Value::Null, "dropsets_done"),
+        ("wednesday", Value::Null, json!(7), "backoff_sets_done"),
+    ] {
+        let log = squat_log(json!({ "day": day }));
+        let (status, log) = send_json(app.clone(), Method::PUT, &top_sets, log).await;
+        assert_eq!(status, StatusCode::OK, "{log}");
+        assert_eq!(log["planned_dropsets"], dropsets);
+        assert_eq!(log["planned_backoff_sets"], backoff_sets);
+        let path = format!("/api/top-sets/{}", log["id"]);
+        let (status, log) = send_json(app.clone(), Method::PATCH, &path, json!({ count: 5 })).await;
+        assert_eq!(status, StatusCode::OK, "{log}");
+        assert_eq!(log[count], 5);
+    }
+
+    // Friday has no top set, so only its regular sets can be logged.
+    for (day, top_set, regular) in [
+        ("monday", StatusCode::OK, StatusCode::NOT_FOUND),
+        ("wednesday", StatusCode::OK, StatusCode::NOT_FOUND),
+        ("friday", StatusCode::NOT_FOUND, StatusCode::OK),
+    ] {
+        let log = squat_log(json!({ "day": day }));
+        let (status, _) = send_json(app.clone(), Method::PUT, &top_sets, log).await;
+        assert_eq!(status, top_set, "{day}");
+        let log = snatch_log(json!({ "exercise": "Back squat", "day": day }));
+        let (status, _) = send_json(app.clone(), Method::PUT, &regular_sets, log).await;
+        assert_eq!(status, regular, "{day}");
+    }
+    let (_, logs) = get(app.clone(), &top_sets).await;
+    assert_eq!(logs.as_array().unwrap().len(), 2);
+    let (_, logs) = get(app, &regular_sets).await;
+    assert_eq!(logs[0]["planned_sets"], 6);
 }
 
 #[tokio::test]

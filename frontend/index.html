@@ -7,7 +7,7 @@
 <style>
   :root { color-scheme: light dark; --line: light-dark(#d0d0d0, #444); --accent: light-dark(#1f5fbf, #8ab4f8); }
   * { box-sizing: border-box; }
-  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
   h1 { font-size: 1.5rem; margin: 0 0 1rem; }
   h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
   h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
@@ -26,7 +26,13 @@
   .name .reps { flex: 0 0 5rem; }
   .days { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .5rem; }
   .days label { padding: .25rem 0; }
-  .top-set { margin-top: .5rem; }
+  .day-top-set { display: grid; grid-template-columns: 2.5rem 1fr 11rem 9rem 8.5rem; gap: .5rem; align-items: center; margin-top: .5rem; }
+  /* Dropsets have no reps or weight to choose, and volume top sets have long names. */
+  .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr 11rem; }
+  @media (max-width: 47rem) {
+    .day-top-set, .day-top-set:has(.backoff-reps[hidden]) { grid-template-columns: 2.5rem 1fr; }
+    .day-top-set select { grid-column: 2; }
+  }
   .inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
   .inline label { flex: 1 1 12rem; min-width: 0; }
   [hidden] { display: none !important; }
@@ -158,7 +164,14 @@
       <button type="button" class="remove">Remove</button>
     </div>
     <div class="days"></div>
-    <select class="top-set" aria-label="Top set" title="Auto gives singles in heavy weeks, fives in moderate weeks with high volume, and triples in other moderate weeks. Dropsets have the same weight as the volume topset and fewer reps. Light and Max weeks never have a top set.">
+    <div class="top-sets"></div>
+  </div>
+</template>
+
+<template id="day-template">
+  <div class="day-top-set">
+    <span class="day"></span>
+    <select class="top-set" title="Auto gives singles in heavy weeks, fives in moderate weeks with high volume, and triples in other moderate weeks. Dropsets have the same weight as the volume topset and fewer reps. Light and Max weeks never have a top set.">
       <option value="">No top set</option>
       <option value="auto">Top set: auto</option>
       <optgroup label="Heavy top set and backoff sets">
@@ -178,6 +191,16 @@
         <option value="12">Volume topset and dropsets: 12 reps</option>
       </optgroup>
     </select>
+    <select class="backoff-sets" title="Auto lets each week's settings choose. You can always do more dropsets than planned.">
+      <option value="">Auto</option>
+    </select>
+    <select class="backoff-reps" title="The reps in each backoff set, which also set their weight. Auto uses the exercise's reps, or lets each week's settings choose.">
+      <option value="">Reps each: auto</option>
+    </select>
+    <select class="backoff-drop" title="How much lighter than the top set the backoff sets are. Auto gives the week's usual weight for their reps.">
+      <option value="">Drop: auto</option>
+      <option value="0">Same weight</option>
+    </select>
   </div>
 </template>
 
@@ -186,9 +209,13 @@
   const MAX_WEEKS = 52;
   // Longer top sets are volume top sets, followed by dropsets.
   const MAX_HEAVY_REPS = 5;
+  const MAX_BACKOFF_SETS = 10;
+  const MAX_CHOSEN_REPS = 12;
+  const MAX_BACKOFF_DROP = 50;
   const SERVER_LOST = "Couldn't reach the server. Check that it is running.";
   const $ = (id) => document.getElementById(id);
   const capitalize = (word) => word[0].toUpperCase() + word.slice(1);
+  const shortDay = (day) => capitalize(day).slice(0, 3);
 
   function element(tag, text) {
     const node = document.createElement(tag);
@@ -236,19 +263,92 @@
     return row;
   }
 
-  function addExercise({ name = "", days = [], reps = "", top_set = false, top_set_reps = "auto" } = {}) {
+  // One day's top set and the sets after it. It is only shown when the
+  // exercise is done that day.
+  function dayTopSet(day, topSet) {
+    const row = $("day-template").content.firstElementChild.cloneNode(true);
+    const [top, sets, reps, drop] = row.querySelectorAll("select");
+    row.dataset.day = day;
+    row.querySelector(".day").textContent = shortDay(day);
+    top.ariaLabel = `${capitalize(day)} top set`;
+    for (let count = 1; count <= MAX_BACKOFF_SETS; count++) sets.append(new Option("", count));
+    reps.ariaLabel = `${capitalize(day)} reps in each backoff set`;
+    for (let count = 1; count <= MAX_CHOSEN_REPS; count++) {
+      reps.append(new Option(`${count} rep${count === 1 ? "" : "s"} each`, count));
+    }
+    drop.ariaLabel = `${capitalize(day)} weight drop to the backoff sets`;
+    for (let percent = 1; percent <= MAX_BACKOFF_DROP; percent++) drop.append(new Option(`${percent}% lighter`, percent));
+    top.addEventListener("change", () => nameBackoffSets(row));
+    setTopSet(row, topSet);
+    return row;
+  }
+
+  function setTopSet(row, topSet) {
+    row.querySelector(".top-set").value = topSet ? topSet.reps ?? "auto" : "";
+    row.querySelector(".backoff-sets").value = topSet?.backoff_sets ?? "";
+    row.querySelector(".backoff-reps").value = topSet?.backoff_reps ?? "";
+    row.querySelector(".backoff-drop").value = topSet?.backoff_drop_percent ?? "";
+    nameBackoffSets(row);
+  }
+
+  function readTopSet(row) {
+    const top = row.querySelector(".top-set").value;
+    if (top === "") return undefined;
+    const reps = row.querySelector(".backoff-reps");
+    const drop = row.querySelector(".backoff-drop");
+    return {
+      reps: Number(top) || undefined,
+      backoff_sets: Number(row.querySelector(".backoff-sets").value) || undefined,
+      backoff_reps: reps.hidden ? undefined : Number(reps.value) || undefined,
+      // A drop of 0 is a choice too.
+      backoff_drop_percent: drop.hidden || drop.value === "" ? undefined : Number(drop.value),
+    };
+  }
+
+  // Volume top sets are followed by dropsets, whose reps and weight follow from it.
+  // Heavy ones are followed by backoff sets.
+  function nameBackoffSets(row) {
+    const top = row.querySelector(".top-set").value;
+    const sets = row.querySelector(".backoff-sets");
+    const isVolume = Number(top) > MAX_HEAVY_REPS;
+    const kind = isVolume ? "dropset" : "backoff set";
+    sets.hidden = top === "";
+    row.querySelector(".backoff-reps").hidden = top === "" || isVolume;
+    row.querySelector(".backoff-drop").hidden = top === "" || isVolume;
+    sets.ariaLabel = `${capitalize(row.dataset.day)} ${kind}s`;
+    for (const option of sets.options) {
+      const count = option.value;
+      option.textContent = count === "" ? `${capitalize(kind)}s: auto` : `${count} ${kind}${count === "1" ? "" : "s"}`;
+    }
+  }
+
+  // Shows or hides a day's top set. A day without one starts with the choice of
+  // the closest day before it, or else after it.
+  function toggleDay(row, isDone) {
+    row.hidden = !isDone;
+    if (!isDone || readTopSet(row)) return;
+    const rows = [...row.parentElement.children];
+    const index = rows.indexOf(row);
+    const closest = [...rows.slice(0, index).reverse(), ...rows.slice(index + 1)].find((other) => !other.hidden);
+    if (closest) setTopSet(row, readTopSet(closest));
+  }
+
+  function addExercise({ name = "", days = [], reps = "", top_sets = {} } = {}) {
     const row = $("exercise-template").content.firstElementChild.cloneNode(true);
     row.querySelector("input[type=text]").value = name;
     row.querySelector(".reps").value = reps;
-    row.querySelector(".top-set").value = top_set ? top_set_reps : "";
     for (const day of DAYS) {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.value = day;
       checkbox.checked = days.includes(day);
       const label = document.createElement("label");
-      label.append(checkbox, " " + capitalize(day).slice(0, 3));
+      label.append(checkbox, " " + shortDay(day));
       row.querySelector(".days").append(label);
+      const topSet = dayTopSet(day, top_sets[day]);
+      topSet.hidden = !checkbox.checked;
+      row.querySelector(".top-sets").append(topSet);
+      checkbox.addEventListener("change", () => toggleDay(topSet, checkbox.checked));
     }
     row.querySelector(".remove").addEventListener("click", () => row.remove());
     $("exercises").append(row);
@@ -262,23 +362,29 @@
         name: row.querySelector("input[type=text]").value,
         days: [...row.querySelectorAll(".days input:checked")].map((checkbox) => checkbox.value),
         reps: row.querySelector(".reps").value === "" ? undefined : Number(row.querySelector(".reps").value),
-        top_set: row.querySelector(".top-set").value !== "",
-        top_set_reps: Number(row.querySelector(".top-set").value) || undefined,
+        top_sets: Object.fromEntries([...row.querySelectorAll(".day-top-set:not([hidden])")]
+          .map((day) => [day.dataset.day, readTopSet(day)])),
       })),
     };
   }
 
   // Fills in the form, and returns whether it has all of the settings.
   //
-  // Programs saved before exercises had their own top set reps have them on the
-  // weeks. Those can only be kept when every week has the same.
+  // Older programs have one top set for all of an exercise's days, and the oldest
+  // have its reps on the weeks. Those can only be kept when every week has the same.
   function fillForm(settings) {
     const weekReps = new Set(settings.weeks.map((week) => week.top_set_reps));
-    const top_set_reps = weekReps.size === 1 ? [...weekReps][0] : undefined;
+    const weeksReps = weekReps.size === 1 ? [...weekReps][0] : undefined;
     $("weeks").replaceChildren();
     $("exercises").replaceChildren();
     settings.weeks.forEach((week) => addWeek(week));
-    settings.exercises.forEach((exercise) => addExercise({ top_set_reps, ...exercise }));
+    for (const exercise of settings.exercises) {
+      const topSet = { reps: exercise.top_set_reps ?? weeksReps };
+      const sameEachDay = exercise.top_set
+        ? Object.fromEntries(exercise.days.map((day) => [day, topSet]))
+        : undefined;
+      addExercise({ top_sets: sameEachDay, ...exercise });
+    }
     return weekReps.size === 1 || !settings.exercises.some((exercise) => exercise.top_set);
   }
 
@@ -364,8 +470,8 @@
     const effort = percent === null ? "1–3 reps short of failure" : `${percent}% of 1RM`;
     const drop = top_set?.backoff_drop_percent ?? null;
     if (drop === null) return effort;
-    if (drop === 0) return "Same weight as top set, 50–66% of its reps. If more sets feel good, do them and go heavier soon";
-    return `${drop}% below top set, ${percent === null ? effort : `about ${effort}`}`;
+    if (top_set?.reps > MAX_HEAVY_REPS) return "Same weight as top set, 50–66% of its reps. If more sets feel good, do them and go heavier soon";
+    return `${drop === 0 ? "Same weight as" : `${drop}% below`} top set, ${percent === null ? effort : `about ${effort}`}`;
   }
 
   function workoutElements(workout, week, logs) {
@@ -630,7 +736,7 @@
         const isComplete = fillForm(saved.settings);
         showSaved(saved, logs);
         if (!isComplete) {
-          $("save-status").textContent = "This program was saved with a different top set for each week. It is unchanged below, but the form now has one top set per exercise, set to auto.";
+          $("save-status").textContent = "This program was saved with a different top set for each week. It is unchanged below, but the form now has its top sets set to auto.";
         }
         $("program-name").scrollIntoView();
       } else $("open-error").textContent = [saved, logs][failed].error;
