@@ -1,5 +1,6 @@
 //! The HTTP API, which also serves the web page.
 
+mod coverage;
 mod database;
 mod exercises;
 mod logs;
@@ -18,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
+pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;
-pub use exercises::{AddError, Exercise, NewExercise, SEARCH_LIMIT};
+pub use exercises::{AddError, Exercise, NewExercise, NewMuscles, SEARCH_LIMIT};
 pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
 pub use one_rep_maxes::{NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
@@ -32,7 +34,12 @@ pub fn app(database: Database) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/program", post(create_program))
-        .route("/api/exercises", get(search_exercises).post(add_exercise))
+        .route("/api/program/coverage", post(cover_program))
+        .route("/api/programs/{id}/coverage", get(cover_saved_program))
+        .route(
+            "/api/exercises",
+            get(search_exercises).post(add_exercise).patch(set_muscles),
+        )
         .route("/api/programs", get(list_programs).post(save_program))
         .route(
             "/api/programs/{id}",
@@ -72,6 +79,29 @@ async fn create_program(
     let Json(request) = request?;
     let program = run_blocking(move || generate(&database, &request)).await?;
     Ok(Json(program))
+}
+
+/// Shows what a program would train, without saving it.
+async fn cover_program(
+    State(database): State<Database>,
+    request: Result<Json<ProgramRequest>, JsonRejection>,
+) -> Result<Json<WeeksCoverage>, ApiError> {
+    let Json(request) = request?;
+    let coverage = run_blocking(move || {
+        let program = generate(&database, &request)?;
+        Ok(database.planned_coverage(&program)?)
+    })
+    .await?;
+    Ok(Json(coverage))
+}
+
+async fn cover_saved_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<ProgramCoverage>, ApiError> {
+    let Path(id) = id?;
+    let coverage = run_blocking(move || Ok(database.program_coverage(id)?)).await?;
+    coverage.map(Json).ok_or_else(ApiError::no_program)
 }
 
 fn generate(database: &Database, request: &ProgramRequest) -> Result<Program, ApiError> {
@@ -289,6 +319,15 @@ async fn add_exercise(
     Ok((StatusCode::CREATED, Json(added)))
 }
 
+async fn set_muscles(
+    State(database): State<Database>,
+    new: Result<Json<NewMuscles>, JsonRejection>,
+) -> Result<Json<Exercise>, ApiError> {
+    let Json(new) = new?;
+    let exercise = run_blocking(move || Ok(database.set_muscles(&new)?)).await?;
+    Ok(Json(exercise))
+}
+
 /// Runs database work on a thread where waiting for the disk is fine.
 async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
@@ -338,10 +377,12 @@ impl From<AddError> for ApiError {
         let status = match error {
             AddError::Database(error) => return error.into(),
             AddError::AlreadyExists { .. } => StatusCode::CONFLICT,
+            AddError::NotInList => StatusCode::NOT_FOUND,
             AddError::BlankName
             | AddError::LongName
             | AddError::InvalidRepRange(_)
-            | AddError::TooManyStrengthReps => StatusCode::UNPROCESSABLE_ENTITY,
+            | AddError::TooManyStrengthReps
+            | AddError::RepeatedMuscle => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {
             status,

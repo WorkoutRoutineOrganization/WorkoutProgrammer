@@ -1,0 +1,113 @@
+-- The muscles that each exercise trains, for showing what a program covers. Exercises
+-- without any here aren't counted.
+CREATE TABLE exercise_muscles (
+    exercise_id INTEGER NOT NULL REFERENCES exercises (id) ON DELETE CASCADE,
+    muscle TEXT NOT NULL,
+    -- 1 if the exercise trains it directly, and 0 if the muscle only assists.
+    is_direct INTEGER NOT NULL CHECK (is_direct IN (0, 1)),
+    PRIMARY KEY (exercise_id, muscle)
+) WITHOUT ROWID;
+
+-- The muscles of the starting list: first the direct ones, then those that assist.
+CREATE TEMP TABLE starting_muscles (lookup_name TEXT, direct TEXT, indirect TEXT);
+INSERT INTO starting_muscles VALUES
+    ('snatch', 'quads glutes upper_back', 'hamstrings adductors lower_back front_delts side_delts'),
+    ('hang snatch', 'quads glutes upper_back', 'hamstrings adductors lower_back front_delts side_delts'),
+    ('block snatch', 'quads glutes upper_back', 'hamstrings adductors lower_back front_delts side_delts'),
+    ('tall snatch', 'quads glutes upper_back', 'hamstrings adductors lower_back front_delts side_delts'),
+    ('power snatch', 'quads glutes upper_back', 'hamstrings lower_back front_delts side_delts'),
+    ('hang power snatch', 'quads glutes upper_back', 'hamstrings lower_back front_delts side_delts'),
+    ('muscle snatch', 'quads glutes upper_back', 'hamstrings lower_back front_delts side_delts'),
+    ('clean', 'quads glutes upper_back', 'hamstrings adductors lower_back'),
+    ('hang clean', 'quads glutes upper_back', 'hamstrings adductors lower_back'),
+    ('block clean', 'quads glutes upper_back', 'hamstrings adductors lower_back'),
+    ('tall clean', 'quads glutes upper_back', 'hamstrings adductors lower_back'),
+    ('power clean', 'quads glutes upper_back', 'hamstrings lower_back'),
+    ('hang power clean', 'quads glutes upper_back', 'hamstrings lower_back'),
+    ('muscle clean', 'quads glutes upper_back', 'hamstrings lower_back'),
+    ('clean and jerk', 'quads glutes upper_back', 'hamstrings adductors lower_back front_delts triceps'),
+    ('power clean and jerk', 'quads glutes upper_back', 'hamstrings lower_back front_delts triceps'),
+    ('jerk', 'quads front_delts', 'glutes side_delts triceps'),
+    ('split jerk', 'quads front_delts', 'glutes side_delts triceps'),
+    ('push jerk', 'quads front_delts', 'glutes side_delts triceps'),
+    ('power jerk', 'quads front_delts', 'glutes side_delts triceps'),
+    ('squat jerk', 'quads front_delts', 'glutes side_delts triceps'),
+    ('jerk from blocks', 'quads front_delts', 'glutes side_delts triceps'),
+    ('snatch balance', 'quads glutes', 'adductors front_delts side_delts triceps upper_back'),
+    ('drop snatch', 'quads glutes', 'adductors front_delts side_delts triceps upper_back'),
+    ('snatch pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('clean pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('hang snatch pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('hang clean pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('block snatch pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('block clean pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('deficit snatch pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('deficit clean pull', 'glutes upper_back', 'quads hamstrings lower_back calves'),
+    ('snatch high pull', 'glutes upper_back', 'quads hamstrings lower_back calves side_delts'),
+    ('clean high pull', 'glutes upper_back', 'quads hamstrings lower_back calves side_delts'),
+    ('snatch deadlift', 'quads glutes lower_back', 'hamstrings adductors upper_back'),
+    ('clean deadlift', 'quads glutes lower_back', 'hamstrings adductors upper_back'),
+    ('back squat', 'quads glutes adductors', 'lower_back'),
+    ('pause back squat', 'quads glutes adductors', 'lower_back'),
+    ('box squat', 'quads glutes adductors', 'lower_back'),
+    ('front squat', 'quads glutes adductors', 'lower_back upper_back'),
+    ('pause front squat', 'quads glutes adductors', 'lower_back upper_back'),
+    ('overhead squat', 'quads glutes adductors', 'lower_back upper_back front_delts'),
+    ('deadlift', 'glutes hamstrings lower_back', 'quads adductors upper_back'),
+    ('sumo deadlift', 'quads glutes adductors', 'hamstrings lower_back upper_back'),
+    ('bench press', 'chest', 'front_delts triceps'),
+    ('dumbbell bench press', 'chest', 'front_delts triceps'),
+    ('push-up', 'chest', 'front_delts triceps'),
+    ('close-grip bench press', 'chest triceps', 'front_delts'),
+    ('dip', 'chest triceps', 'front_delts'),
+    ('incline dumbbell press', 'chest front_delts', 'triceps'),
+    ('dumbbell fly', 'chest', 'front_delts'),
+    ('cable fly', 'chest', 'front_delts'),
+    ('strict press', 'front_delts', 'side_delts triceps'),
+    ('dumbbell shoulder press', 'front_delts', 'side_delts triceps'),
+    ('push press', 'front_delts', 'side_delts triceps quads glutes'),
+    ('snatch push press', 'front_delts', 'side_delts triceps quads glutes'),
+    ('romanian deadlift', 'hamstrings glutes', 'lower_back adductors'),
+    ('good morning', 'hamstrings glutes', 'lower_back adductors'),
+    ('bulgarian split squat', 'quads glutes', 'adductors'),
+    ('walking lunge', 'quads glutes', 'adductors'),
+    ('step-up', 'quads glutes', 'adductors'),
+    ('leg press', 'quads', 'glutes adductors'),
+    ('hack squat', 'quads', 'glutes adductors'),
+    ('leg extension', 'quads', ''),
+    ('lying leg curl', 'hamstrings', ''),
+    ('seated leg curl', 'hamstrings', ''),
+    ('hip thrust', 'glutes', 'hamstrings quads'),
+    ('back extension', 'lower_back glutes', 'hamstrings'),
+    ('standing calf raise', 'calves', ''),
+    ('seated calf raise', 'calves', ''),
+    ('pull-up', 'lats', 'upper_back biceps'),
+    ('chin-up', 'lats', 'upper_back biceps'),
+    ('lat pulldown', 'lats', 'upper_back biceps'),
+    ('barbell row', 'lats upper_back', 'biceps rear_delts lower_back'),
+    ('dumbbell row', 'lats upper_back', 'biceps rear_delts'),
+    ('seated cable row', 'lats upper_back', 'biceps rear_delts'),
+    ('face pull', 'rear_delts upper_back', ''),
+    ('lateral raise', 'side_delts', 'upper_back'),
+    ('rear delt fly', 'rear_delts', 'upper_back'),
+    ('shrug', 'upper_back', ''),
+    ('barbell curl', 'biceps', ''),
+    ('dumbbell curl', 'biceps', ''),
+    ('hammer curl', 'biceps', ''),
+    ('triceps pushdown', 'triceps', ''),
+    ('overhead triceps extension', 'triceps', ''),
+    ('skull crusher', 'triceps', ''),
+    ('hanging leg raise', 'abs', ''),
+    ('cable crunch', 'abs', '');
+
+INSERT INTO exercise_muscles (exercise_id, muscle, is_direct)
+SELECT e.id, m.value, 1
+FROM starting_muscles AS s JOIN exercises AS e USING (lookup_name),
+     json_each('["' || replace(s.direct, ' ', '","') || '"]') AS m
+UNION ALL
+SELECT e.id, m.value, 0
+FROM starting_muscles AS s JOIN exercises AS e USING (lookup_name),
+     json_each('["' || replace(s.indirect, ' ', '","') || '"]') AS m
+WHERE s.indirect <> '';
+
+DROP TABLE starting_muscles;

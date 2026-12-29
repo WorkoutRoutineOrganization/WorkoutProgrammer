@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use workout_core::{Program, ProgramRequest};
 
-use crate::database::{Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name};
+use crate::database::{
+    Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name, to_json,
+};
 
 /// A program to save.
 #[derive(Debug, Clone, Deserialize)]
@@ -162,11 +164,6 @@ fn name_taken(error: rusqlite::Error, name: String) -> SaveError {
     } else {
         error.into()
     }
-}
-
-fn to_json(value: &impl Serialize) -> rusqlite::Result<String> {
-    serde_json::to_string(value)
-        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
 fn read_summary(row: &Row<'_>) -> rusqlite::Result<ProgramSummary> {
