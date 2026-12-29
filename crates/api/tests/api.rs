@@ -491,6 +491,8 @@ async fn a_logged_top_set_can_be_read_and_corrected() {
     expected["dropset_reps"] = json!(1);
     expected["planned_dropsets"] = Value::Null;
     expected["dropsets_done"] = Value::Null;
+    expected["planned_backoff_sets"] = json!(4);
+    expected["backoff_sets_done"] = Value::Null;
     assert_eq!(log, expected);
     assert_eq!(get(app.clone(), &path).await.1, json!([log]));
 
@@ -555,7 +557,7 @@ async fn dropsets_can_be_counted_after_a_volume_top_set() {
 }
 
 #[tokio::test]
-async fn explains_why_dropsets_were_not_logged() {
+async fn explains_why_sets_after_a_top_set_were_not_logged() {
     let app = new_app();
     let path = save_with_top_set_reps(app.clone(), "Base", 8).await;
     let (_, volume) = send_json(app.clone(), Method::PUT, &path, squat_log(json!({}))).await;
@@ -568,8 +570,15 @@ async fn explains_why_dropsets_were_not_logged() {
         (&volume["id"], json!({ "dropsets_done": -1 }), invalid),
         (&volume["id"], json!({ "dropsets_done": null }), invalid),
         (&volume["id"], json!({}), invalid),
-        // Backoff sets aren't dropsets.
+        // Backoff sets aren't dropsets, and each top set has only one of them.
         (&heavy["id"], json!({ "dropsets_done": 4 }), invalid),
+        (&volume["id"], json!({ "backoff_sets_done": 4 }), invalid),
+        (&heavy["id"], json!({ "backoff_sets_done": 101 }), invalid),
+        (
+            &heavy["id"],
+            json!({ "backoff_sets_done": 4, "dropsets_done": 4 }),
+            invalid,
+        ),
         (
             &json!(99),
             json!({ "dropsets_done": 4 }),
@@ -584,7 +593,195 @@ async fn explains_why_dropsets_were_not_logged() {
     let (_, logs) = get(app, "/api/top-sets?exercise=back%20squat").await;
     for log in logs.as_array().unwrap() {
         assert_eq!(log["dropsets_done"], Value::Null);
+        assert_eq!(log["backoff_sets_done"], Value::Null);
     }
+}
+
+#[tokio::test]
+async fn backoff_sets_can_be_counted_after_a_heavy_top_set() {
+    let app = new_app();
+    let path = save_with_top_set(app.clone(), "Peak").await;
+    let (_, log) = send_json(app.clone(), Method::PUT, &path, squat_log(json!({}))).await;
+    assert_eq!(log["planned_backoff_sets"], 4);
+    assert_eq!(log["planned_dropsets"], Value::Null);
+
+    let log_path = format!("/api/top-sets/{}", log["id"]);
+    for done in [4, 5, 0, 3] {
+        let body = json!({ "backoff_sets_done": done });
+        let (status, counted) = send_json(app.clone(), Method::PATCH, &log_path, body).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut expected = log.clone();
+        expected["backoff_sets_done"] = json!(done);
+        assert_eq!(counted, expected);
+        assert_eq!(get(app.clone(), &path).await.1, json!([counted]));
+    }
+
+    // Correcting the top set doesn't lose the count.
+    let correction = squat_log(json!({ "weight_kg": 145.0 }));
+    let (_, corrected) = send_json(app, Method::PUT, &path, correction).await;
+    assert_eq!(corrected["weight_kg"], 145.0);
+    assert_eq!(corrected["backoff_sets_done"], 3);
+}
+
+/// A log of the snatches from [`save_with_top_set`], with some fields replaced.
+fn snatch_log(changes: Value) -> Value {
+    let mut log = json!({
+        "week": 1,
+        "day": "monday",
+        "exercise": "Snatch",
+        "performed_on": "2026-12-21",
+        "weight_kg": 80.0,
+        "sets_done": 5,
+        "reps": 3,
+    });
+    for (field, value) in changes.as_object().unwrap() {
+        log[field] = value.clone();
+    }
+    log
+}
+
+/// Saves the program from [`save_with_top_set`] and returns the path of its logged
+/// regular sets.
+async fn save_with_regular_sets(app: Router, name: &str) -> String {
+    let path = save_with_top_set(app, name).await;
+    path.replace("/top-sets", "/regular-sets")
+}
+
+#[tokio::test]
+async fn logged_regular_sets_can_be_read_and_corrected() {
+    let app = new_app();
+    let path = save_with_regular_sets(app.clone(), "Peak").await;
+    assert_eq!(get(app.clone(), &path).await.1, json!([]));
+
+    // The last set's reps and RPE are optional.
+    let (status, log) = send_json(app.clone(), Method::PUT, &path, snatch_log(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected = snatch_log(json!({}));
+    expected["id"] = log["id"].clone();
+    expected["program_id"] = log["program_id"].clone();
+    expected["program_name"] = json!("Peak");
+    expected["planned_sets"] = json!(5);
+    expected["last_set_reps"] = Value::Null;
+    expected["last_set_rpe"] = Value::Null;
+    assert_eq!(log, expected);
+    assert_eq!(get(app.clone(), &path).await.1, json!([log]));
+
+    // Logging again replaces everything, so it can also take the optional parts away.
+    for changes in [
+        json!({ "exercise": "SNATCH", "sets_done": 6, "last_set_reps": 2, "last_set_rpe": 9.5 }),
+        json!({ "sets_done": 4 }),
+    ] {
+        let correction = snatch_log(changes.clone());
+        let (_, corrected) = send_json(app.clone(), Method::PUT, &path, correction).await;
+        assert_eq!(corrected["id"], log["id"]);
+        assert_eq!(corrected["planned_sets"], 5);
+        assert_eq!(corrected["sets_done"], changes["sets_done"]);
+        assert_eq!(corrected["last_set_reps"], changes["last_set_reps"]);
+        assert_eq!(corrected["last_set_rpe"], changes["last_set_rpe"]);
+        assert_eq!(get(app.clone(), &path).await.1, json!([corrected]));
+    }
+
+    let log_path = format!("/api/regular-sets/{}", log["id"]);
+    let (status, _) = delete(app.clone(), &log_path).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = delete(app.clone(), &log_path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body["error"].is_string());
+    assert_eq!(get(app, &path).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn sets_without_exact_reps_or_added_weight_can_be_logged() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [{ "intensity": "light", "volume": "medium" }],
+        "exercises": [
+            { "name": "Pull-up", "days": ["friday"] },
+            // Light weeks have no top set, even for exercises that have one elsewhere.
+            { "name": "Back squat", "days": ["friday"], "top_set": true },
+        ],
+    });
+    let new = json!({ "name": "Base", "settings": settings });
+    let (_, saved) = post(app.clone(), "/api/programs", new).await;
+    let path = format!("/api/programs/{}/regular-sets", saved["id"]);
+
+    for changes in [
+        json!({ "exercise": "Pull-up", "weight_kg": 0, "sets_done": 3, "reps": 10, "last_set_reps": 7 }),
+        json!({ "exercise": "Back squat", "sets_done": 6, "reps": 4 }),
+    ] {
+        let mut log = snatch_log(changes);
+        log["day"] = json!("friday");
+        let (status, body) = send_json(app.clone(), Method::PUT, &path, log).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, logs) = get(app, &path).await;
+    assert_eq!(logs[0]["weight_kg"], 0.0);
+    assert_eq!(logs[0]["planned_sets"], 3);
+    assert_eq!(logs[0]["last_set_reps"], 7);
+    assert_eq!(logs[1]["planned_sets"], 6);
+}
+
+#[tokio::test]
+async fn an_exercises_regular_sets_outlive_their_programs() {
+    let app = new_app();
+    for (name, date) in [("Early", "2026-11-02"), ("Late", "2026-12-21")] {
+        let path = save_with_regular_sets(app.clone(), name).await;
+        let log = snatch_log(json!({ "performed_on": date }));
+        send_json(app.clone(), Method::PUT, &path, log).await;
+        let program = path.strip_suffix("/regular-sets").unwrap();
+        let (status, _) = delete(app.clone(), program).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (status, logs) = get(app, "/api/regular-sets?exercise=SNATCH").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(logs.as_array().unwrap().len(), 2);
+    for (log, date) in logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["2026-12-21", "2026-11-02"])
+    {
+        assert_eq!(log["performed_on"], date);
+        assert_eq!(log["program_id"], Value::Null);
+        assert_eq!(log["program_name"], Value::Null);
+        assert_eq!(log["planned_sets"], 5);
+    }
+}
+
+#[tokio::test]
+async fn explains_why_regular_sets_were_not_logged() {
+    let app = new_app();
+    let path = save_with_regular_sets(app.clone(), "Peak").await;
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let missing = StatusCode::NOT_FOUND;
+    let cases = [
+        (json!({ "weight_kg": -1 }), invalid),
+        (json!({ "weight_kg": 1001 }), invalid),
+        (json!({ "sets_done": 0 }), invalid),
+        (json!({ "sets_done": 101 }), invalid),
+        // The number of sets is never assumed to be the planned one.
+        (json!({ "sets_done": null }), invalid),
+        (json!({ "reps": 0 }), invalid),
+        (json!({ "last_set_reps": 0 }), invalid),
+        (json!({ "last_set_rpe": 8.3 }), invalid),
+        (json!({ "performed_on": "2026-02-30" }), invalid),
+        (json!({ "performed_on": "9999-12-21" }), invalid),
+        (json!({ "week": 0 }), missing),
+        (json!({ "week": 2 }), missing),
+        (json!({ "day": "tuesday" }), missing),
+        // This one is in the program, but with a top set.
+        (json!({ "exercise": "Back squat" }), missing),
+    ];
+    for (changes, expected) in cases {
+        let log = snatch_log(changes.clone());
+        let (status, body) = send_json(app.clone(), Method::PUT, &path, log).await;
+        assert_eq!(status, expected, "{changes}: {body}");
+        assert!(body["error"].is_string());
+    }
+    let unknown = "/api/programs/99/regular-sets";
+    let (status, _) = send_json(app.clone(), Method::PUT, unknown, snatch_log(json!({}))).await;
+    assert_eq!(status, missing);
+    assert_eq!(get(app, &path).await.1, json!([]));
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 //! The SQLite file that holds the exercise list, the saved programs and the
-//! logged top sets.
+//! logged sets.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -8,13 +8,14 @@ use rusqlite::Connection;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
     include_str!("../migrations/004_better_goals.sql"),
     include_str!("../migrations/005_top_set_logs.sql"),
     include_str!("../migrations/006_dropsets.sql"),
+    include_str!("../migrations/007_regular_and_backoff_sets.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
@@ -39,7 +40,7 @@ impl Database {
     }
 
     fn prepare(mut connection: Connection) -> rusqlite::Result<Self> {
-        // Deleting a program relies on this to keep its logged top sets.
+        // Deleting a program relies on this to keep its logged sets.
         connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
         let done: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -140,7 +141,7 @@ mod tests {
     }
 
     #[test]
-    fn older_logs_get_the_dropsets_their_program_planned() {
+    fn older_logs_get_the_sets_their_program_planned() {
         let connection = Connection::open_in_memory().unwrap();
         for migration in &MIGRATIONS[..5] {
             connection.execute_batch(migration).unwrap();
@@ -169,9 +170,49 @@ mod tests {
 
         let planned = |exercise| -> Vec<_> {
             let logs = database.exercise_top_sets(exercise).unwrap();
-            logs.iter().map(|log| log.planned_dropsets).collect()
+            logs.iter()
+                .map(|log| {
+                    (
+                        log.weight_kg,
+                        log.planned_dropsets,
+                        log.planned_backoff_sets,
+                    )
+                })
+                .collect()
         };
-        assert_eq!(planned("back squat"), [Some(6), None]);
-        assert_eq!(planned("deadlift"), [None]);
+        assert_eq!(
+            planned("back squat"),
+            [(100.0, Some(6), None), (95.0, None, None)]
+        );
+        assert_eq!(planned("deadlift"), [(150.0, None, Some(4))]);
+    }
+
+    #[test]
+    fn counted_dropsets_survive_the_upgrade() {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..6] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO top_set_logs
+                     (week, day, exercise, lookup_name, performed_on, weight_kg, reps, rpe,
+                      planned_dropsets, dropsets_done)
+                 VALUES (1, 'monday', 'Back squat', 'back squat', '2026-12-26', 100, 8, 9, 5, 7);
+                 PRAGMA user_version = 6;",
+            )
+            .unwrap();
+
+        let database = Database::prepare(connection).unwrap();
+
+        let logs = database.exercise_top_sets("back squat").unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(
+            (logs[0].weight_kg, logs[0].reps, logs[0].rpe),
+            (100.0, 8, 9.0)
+        );
+        assert_eq!(logs[0].planned_dropsets, Some(5));
+        assert_eq!(logs[0].dropsets_done, Some(7));
+        assert_eq!(logs[0].backoff_sets_done, None);
     }
 }
