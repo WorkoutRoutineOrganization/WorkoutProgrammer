@@ -931,3 +931,55 @@ async fn explains_why_a_top_set_was_not_logged() {
     assert_eq!(status, missing);
     assert_eq!(get(app, &path).await.1, json!([]));
 }
+
+async fn set_one_rep_max(app: Router, exercise: &str, weight_kg: f64) -> (StatusCode, Value) {
+    let new = json!({ "exercise": exercise, "weight_kg": weight_kg });
+    send_json(app, Method::PUT, "/api/one-rep-maxes", new).await
+}
+
+#[tokio::test]
+async fn a_one_rep_max_can_be_saved_replaced_and_deleted() {
+    let path = "/api/one-rep-maxes";
+    let app = new_app();
+    assert_eq!(get(app.clone(), path).await, (StatusCode::OK, json!([])));
+
+    let (status, saved) = set_one_rep_max(app.clone(), " back  Squat ", 150.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["exercise"], "back Squat");
+    assert_eq!(saved["weight_kg"], 150.0);
+    assert!(saved["updated_at"].as_str().unwrap().ends_with('Z'));
+
+    // Exercises don't have to be in the list, and names ignore case.
+    set_one_rep_max(app.clone(), "Snatch / hang", 82.5).await;
+    let (_, replaced) = set_one_rep_max(app.clone(), "Back squat", 155.0).await;
+    let (_, maxes) = get(app.clone(), path).await;
+    assert_eq!(maxes[0], replaced);
+    assert_eq!(maxes[1]["exercise"], "Snatch / hang");
+    assert_eq!(maxes.as_array().unwrap().len(), 2);
+
+    let one = format!("{path}?exercise=BACK%20squat");
+    for _ in 0..2 {
+        let (status, _) = delete(app.clone(), &one).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (_, maxes) = get(app, path).await;
+    assert_eq!(maxes.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn explains_why_a_one_rep_max_was_not_saved() {
+    let app = new_app();
+    let long = "a".repeat(101);
+    for (exercise, weight) in [
+        (" ", 100.0),
+        (&*long, 100.0),
+        ("Snatch", 0.0),
+        ("Snatch", -5.0),
+        ("Snatch", 1000.5),
+    ] {
+        let (status, body) = set_one_rep_max(app.clone(), exercise, weight).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body["error"].is_string());
+    }
+    assert_eq!(get(app, "/api/one-rep-maxes").await.1, json!([]));
+}
