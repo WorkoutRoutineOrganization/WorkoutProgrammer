@@ -1,5 +1,6 @@
 //! The HTTP API, which also serves the web page.
 
+mod cardio;
 mod coverage;
 mod database;
 mod emerging;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
+pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
 pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;
 pub use emerging::{LiftProgress, LiftWeek, NewWeek, NextWeek, Progress, Suggestion, WeekError};
@@ -77,6 +79,8 @@ pub fn app(database: Database) -> Router {
                 .delete(delete_one_rep_max),
         )
         .route("/api/one-rep-maxes/estimates", get(estimate_one_rep_maxes))
+        .route("/api/cardio", get(list_cardio).post(log_cardio))
+        .route("/api/cardio/{id}", delete(delete_cardio_log))
         .route("/api/settings", get(get_settings).patch(change_settings))
         .with_state(database)
 }
@@ -340,6 +344,32 @@ async fn delete_one_rep_max(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn list_cardio(State(database): State<Database>) -> Result<Json<Vec<CardioLog>>, ApiError> {
+    let logs = run_blocking(move || Ok(database.cardio_logs()?)).await?;
+    Ok(Json(logs))
+}
+
+async fn log_cardio(
+    State(database): State<Database>,
+    new: Result<Json<NewCardioLog>, JsonRejection>,
+) -> Result<(StatusCode, Json<CardioLog>), ApiError> {
+    let Json(new) = new?;
+    let log = run_blocking(move || Ok(database.log_cardio(&new)?)).await?;
+    Ok((StatusCode::CREATED, Json(log)))
+}
+
+async fn delete_cardio_log(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_cardio_log(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(LogError::NoLog.into())
+    }
+}
+
 async fn get_settings(State(database): State<Database>) -> Result<Json<Settings>, ApiError> {
     let settings = run_blocking(move || Ok(database.settings()?)).await?;
     Ok(Json(settings))
@@ -506,6 +536,22 @@ impl From<WeekError> for ApiError {
         Self {
             status,
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<CardioError> for ApiError {
+    fn from(error: CardioError) -> Self {
+        match error {
+            CardioError::Log(error) => error.into(),
+            CardioError::BlankActivity
+            | CardioError::LongActivity
+            | CardioError::InvalidMinutes
+            | CardioError::InvalidDistance
+            | CardioError::InvalidHeartRate => Self {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                message: error.to_string(),
+            },
         }
     }
 }
