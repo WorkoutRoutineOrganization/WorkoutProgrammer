@@ -175,6 +175,23 @@ Known limits:
 - `crates/api/migrations`: the database tables and the starting exercise list
 - `frontend`: the web page
 
+## What a program covers
+The API counts the weekly sets for each of 15 muscle groups, and what those sets train. A set counts fully for the muscles an exercise trains directly, and as half for those that only assist. Of the ways to count these, [this one fitted the research best](https://sportrxiv.org/index.php/server/preprint/view/460) for muscle growth and strength.
+
+| Quality | A set counts when |
+|---|---|
+| Max strength | it has [1 to 5 reps at 80% of the 1RM or more](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) |
+| Max power | the exercise's goal is competition or max power, at any weight |
+| Hypertrophy | it has 5 reps or more, with at most 5 left, or it is a volume dropset |
+| Other | it is none of these, such as 6 reps at 64% |
+
+- **One set can count twice.** A hard set of 5 at 84% trains both max strength and hypertrophy.
+- **Competition and max power exercises count only for power.** Speed and technique limit them, so they load and tire the muscles less than the percentage says. They still build some strength and muscle, which this leaves out.
+- **The limits are this project's simplification.** Training [closer to failure builds more muscle](https://sportrxiv.org/index.php/server/preprint/view/295), but gradually, and there is no exact point where a set starts to count.
+- **Counting power sets for each muscle has no research behind it.** It shows where the work goes, not how much is enough.
+- **Which muscles an exercise trains is mostly based on anatomy**, not on measured growth. Squats are an exception: they [grew the quads, glutes and adductors, but not the hamstrings](https://link.springer.com/doi/10.1007/s00421-019-04181-y).
+- **Logs have no percentage**, so logged sets are taken to be as heavy as planned.
+
 ## API
 `POST /api/program`
 
@@ -208,7 +225,9 @@ The response has the same `weeks` in the same order, each with its `workouts`. A
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
-`POST /api/exercises` adds an exercise. Goal is `competition`, `max_power`, `general_strength` or `bodybuilding`. `min_reps` and `max_reps` are optional.
+`POST /api/exercises` adds an exercise. Goal is `competition`, `max_power`, `general_strength` or `bodybuilding`. `min_reps` and `max_reps` are optional. So are `direct_muscles` and `indirect_muscles`, lists of the muscles it trains and of those that only assist. They can be `front_delts`, `side_delts`, `rear_delts`, `chest`, `upper_back`, `lats`, `biceps`, `triceps`, `abs`, `lower_back`, `glutes`, `quads`, `hamstrings`, `adductors`, `calves`.
+
+`PATCH /api/exercises` with a `name` and both lists replaces the muscles of an exercise.
 
 ```json
 { "name": "Zottman curl", "goal": "bodybuilding", "min_reps": 10, "max_reps": 15 }
@@ -231,6 +250,10 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 `GET /api/programs` lists the `id`, `name` and `created_at` of every saved program, newest first. `GET /api/programs/{id}` returns one in full.
 
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
+
+`POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
+
+`GET /api/programs/{id}/coverage` returns the same for a saved program, as `planned` and as `done`, which has only the logged sets.
 
 `PUT /api/programs/{id}/top-sets` logs one of a saved program's top sets, or replaces its log. `week` counts from 1, and `performed_on` is the date where the user is.
 

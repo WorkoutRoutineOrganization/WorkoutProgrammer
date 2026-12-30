@@ -213,6 +213,8 @@ async fn an_added_exercise_can_be_found_and_used() {
     .await;
     let zottman = json!({
         "name": "Zottman curl",
+        "direct_muscles": [],
+        "indirect_muscles": [],
         "goal": "bodybuilding",
         "rep_range": { "min": 10, "max": 20 },
     });
@@ -982,4 +984,150 @@ async fn explains_why_a_one_rep_max_was_not_saved() {
         assert!(body["error"].is_string());
     }
     assert_eq!(get(app, "/api/one-rep-maxes").await.1, json!([]));
+}
+
+#[tokio::test]
+async fn shows_what_a_program_covers() {
+    let (status, body) = post(
+        new_app(),
+        "/api/program/coverage",
+        json!({
+            "weeks": [
+                { "intensity": "heavy", "volume": "low" },
+                { "intensity": "moderate", "volume": "low" },
+            ],
+            "exercises": [
+                { "name": "back squat", "days": ["monday"] },
+                { "name": "Snatch", "days": ["monday"] },
+                { "name": "Bench press", "days": ["friday"], "top_sets": { "friday": { "reps": 8 } } },
+                { "name": "Lying leg curl", "days": ["friday"] },
+                { "name": "Mystery lift", "days": ["friday"] },
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["not_counted"], json!(["Mystery lift"]));
+
+    let heavy = &body["weeks"][0];
+    let squats = heavy["muscles"]["adductors"]["max_strength"]
+        .as_f64()
+        .unwrap();
+    assert!(squats > 0.0);
+    // The snatches only add power, and their hamstrings only assist.
+    let snatches = heavy["total"]["max_power"].as_f64().unwrap();
+    assert_eq!(heavy["muscles"]["hamstrings"]["max_power"], snatches / 2.0);
+    assert_eq!(heavy["muscles"]["hamstrings"]["hypertrophy"], 2.0);
+    // A top set of 8 and 4 dropsets.
+    assert_eq!(heavy["muscles"]["chest"]["hypertrophy"], 5.0);
+    assert_eq!(heavy["muscles"]["triceps"]["hypertrophy"], 2.5);
+    assert_eq!(heavy["muscles"]["calves"]["sets"], 0.0);
+
+    let moderate = &body["weeks"][1];
+    assert_eq!(moderate["muscles"]["adductors"]["max_strength"], 0.0);
+    assert!(moderate["muscles"]["adductors"]["other"].as_f64().unwrap() > 0.0);
+}
+
+#[tokio::test]
+async fn coverage_of_a_saved_program_counts_only_logged_sets_as_done() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [{ "intensity": "heavy", "volume": "low" }, { "intensity": "heavy", "volume": "low" }],
+        "exercises": [
+            { "name": "Bench press", "days": ["monday"], "top_sets": { "monday": { "reps": 8 } } },
+            { "name": "Lying leg curl", "days": ["monday"] },
+        ],
+    });
+    let (_, saved) = post(
+        app.clone(),
+        "/api/programs",
+        json!({ "name": "Base", "settings": settings }),
+    )
+    .await;
+    let path = format!("/api/programs/{}", saved["id"]);
+
+    let log = json!({
+        "week": 1, "day": "monday", "exercise": "Bench press",
+        "performed_on": "2026-01-05", "weight_kg": 80, "reps": 9, "rpe": 9,
+    });
+    let (_, log) = send_json(app.clone(), Method::PUT, &format!("{path}/top-sets"), log).await;
+    let (_, before) = get(app.clone(), &format!("{path}/coverage")).await;
+    assert_eq!(
+        before["done"]["weeks"][0]["muscles"]["chest"]["hypertrophy"],
+        1.0
+    );
+
+    send_json(
+        app.clone(),
+        Method::PATCH,
+        &format!("/api/top-sets/{}", log["id"]),
+        json!({ "dropsets_done": 3 }),
+    )
+    .await;
+    // Sets with an RPE of 4 are too easy to count for building muscle.
+    let log = json!({
+        "week": 1, "day": "monday", "exercise": "Lying leg curl",
+        "performed_on": "2026-01-05", "weight_kg": 30, "sets_done": 3, "reps": 10,
+        "last_set_rpe": 4,
+    });
+    send_json(
+        app.clone(),
+        Method::PUT,
+        &format!("{path}/regular-sets"),
+        log,
+    )
+    .await;
+
+    let (status, body) = get(app.clone(), &format!("{path}/coverage")).await;
+    assert_eq!(status, StatusCode::OK);
+    let done = &body["done"]["weeks"];
+    assert_eq!(done[0]["muscles"]["chest"]["hypertrophy"], 4.0);
+    assert_eq!(done[0]["muscles"]["hamstrings"]["hypertrophy"], 0.0);
+    assert_eq!(done[0]["muscles"]["hamstrings"]["other"], 3.0);
+    assert_eq!(done[1]["total"]["sets"], 0.0);
+    assert_eq!(
+        body["planned"]["weeks"][1]["muscles"]["chest"]["hypertrophy"],
+        5.0
+    );
+
+    let (status, _) = get(app, "/api/programs/99/coverage").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn muscles_can_be_added_and_changed() {
+    let app = new_app();
+    let (status, added) = post(
+        app.clone(),
+        "/api/exercises",
+        json!({ "name": "Zottman curl", "goal": "bodybuilding", "direct_muscles": ["biceps"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, found) = get(app.clone(), "/api/exercises?search=zottman").await;
+    assert_eq!(found[0], added);
+    assert_eq!(added["direct_muscles"], json!(["biceps"]));
+
+    let change = json!({
+        "name": "zottman curl", "direct_muscles": ["triceps"], "indirect_muscles": ["biceps"],
+    });
+    let (status, _) = send_json(app.clone(), Method::PATCH, "/api/exercises", change).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, found) = get(app.clone(), "/api/exercises?search=zottman").await;
+    assert_eq!(found[0]["direct_muscles"], json!(["triceps"]));
+    assert_eq!(found[0]["indirect_muscles"], json!(["biceps"]));
+
+    for (body, expected) in [
+        (
+            json!({ "name": "Nothing", "direct_muscles": ["abs"] }),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({ "name": "Snatch", "direct_muscles": ["abs"], "indirect_muscles": ["abs"] }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, _) = send_json(app.clone(), Method::PATCH, "/api/exercises", body).await;
+        assert_eq!(status, expected);
+    }
 }

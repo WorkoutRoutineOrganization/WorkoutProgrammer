@@ -5,10 +5,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
+use serde::Serialize;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 8] = [
+const MIGRATIONS: [&str; 9] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
@@ -17,6 +18,7 @@ const MIGRATIONS: [&str; 8] = [
     include_str!("../migrations/006_dropsets.sql"),
     include_str!("../migrations/007_regular_and_backoff_sets.sql"),
     include_str!("../migrations/008_one_rep_maxes.sql"),
+    include_str!("../migrations/009_exercise_muscles.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.
@@ -73,6 +75,11 @@ pub(crate) fn clean_name(name: &str) -> String {
 /// The form of a name used to compare it with others.
 pub(crate) fn lookup_name(name: &str) -> String {
     clean_name(name).to_lowercase()
+}
+
+pub(crate) fn to_json(value: &impl Serialize) -> rusqlite::Result<String> {
+    serde_json::to_string(value)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
 pub(crate) fn invalid_column(

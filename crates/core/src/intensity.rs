@@ -187,6 +187,14 @@ pub(crate) fn hardest_percent(reps: u8) -> f64 {
     MAX.percent_for_reps.at(f64::from(reps))
 }
 
+/// The most reps a person can usually do at a percentage of the 1RM, up to 30.
+pub(crate) fn most_reps(percent: u8) -> u8 {
+    (1..=30)
+        .take_while(|&reps| hardest_percent(reps).round() >= f64::from(percent))
+        .last()
+        .unwrap_or(1)
+}
+
 /// Chooses the work for an exercise from the week's settings, its goal and suggested
 /// rep range if it is a known exercise, and the reps per set the user chose for it, if any.
 ///

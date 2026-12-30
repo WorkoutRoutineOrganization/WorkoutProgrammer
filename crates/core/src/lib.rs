@@ -1,12 +1,14 @@
 //! Generates weeks of training from exercise names, training days, and each
 //! week's intensity and volume, within each exercise's suggested rep range.
 
+mod coverage;
 mod goal;
 mod intensity;
 mod program;
 mod rep_range;
 mod top_set;
 
+pub use coverage::{Coverage, Muscle, Muscles, SetCounts, SetGroup};
 pub use goal::{Goal, KnownExercise};
 pub use intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 pub use program::{

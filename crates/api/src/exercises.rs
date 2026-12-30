@@ -1,14 +1,18 @@
 //! The exercise list, which starts with common exercises and which anyone using
 //! the app can add to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
-use rusqlite::{ErrorCode, OptionalExtension, Row, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use workout_core::{Goal, InvalidRepRange, KnownExercise, MAX_CHOSEN_REPS, RepRange};
+use workout_core::{
+    Goal, InvalidRepRange, KnownExercise, MAX_CHOSEN_REPS, Muscle, Muscles, RepRange,
+};
 
-use crate::database::{Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name};
+use crate::database::{
+    Database, MAX_NAME_LENGTH, clean_name, invalid_column, lookup_name, to_json,
+};
 
 /// The most exercises a search returns.
 pub const SEARCH_LIMIT: usize = 20;
@@ -18,6 +22,8 @@ pub struct Exercise {
     pub name: String,
     pub goal: Goal,
     pub rep_range: RepRange,
+    #[serde(flatten)]
+    pub muscles: Muscles,
 }
 
 /// An exercise to add. Without its own reps it gets the usual ones for its goal.
@@ -27,6 +33,16 @@ pub struct NewExercise {
     pub goal: Goal,
     pub min_reps: Option<u8>,
     pub max_reps: Option<u8>,
+    #[serde(flatten)]
+    pub muscles: Muscles,
+}
+
+/// The muscles that an exercise in the list trains, replacing its earlier ones.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewMuscles {
+    pub name: String,
+    #[serde(flatten)]
+    pub muscles: Muscles,
 }
 
 #[derive(Debug)]
@@ -36,6 +52,8 @@ pub enum AddError {
     InvalidRepRange(InvalidRepRange),
     TooManyStrengthReps,
     AlreadyExists { name: String },
+    RepeatedMuscle,
+    NotInList,
     Database(rusqlite::Error),
 }
 
@@ -50,6 +68,8 @@ impl fmt::Display for AddError {
                 "General strength exercises can have at most {MAX_CHOSEN_REPS} reps."
             ),
             Self::AlreadyExists { name } => write!(f, "{name} is already in the list."),
+            Self::RepeatedMuscle => write!(f, "Give each muscle only once."),
+            Self::NotInList => write!(f, "That exercise isn't in the list."),
             Self::Database(error) => error.fmt(f),
         }
     }
@@ -63,6 +83,13 @@ impl From<rusqlite::Error> for AddError {
     }
 }
 
+const SELECT_EXERCISES: &str = "SELECT e.name, e.goal, e.min_reps, e.max_reps,
+            (SELECT json_group_array(muscle) FROM exercise_muscles
+             WHERE exercise_id = e.id AND is_direct),
+            (SELECT json_group_array(muscle) FROM exercise_muscles
+             WHERE exercise_id = e.id AND NOT is_direct)
+     FROM exercises AS e";
+
 impl Database {
     /// Finds up to [`SEARCH_LIMIT`] exercises where every word in `text` starts a
     /// word in the name. Names that start with the whole text come first. Empty
@@ -72,9 +99,7 @@ impl Database {
         let start = lookup_name(text);
         if start.is_empty() {
             return connection
-                .prepare_cached(
-                    "SELECT name, goal, min_reps, max_reps FROM exercises ORDER BY id LIMIT ?1",
-                )?
+                .prepare_cached(&format!("{SELECT_EXERCISES} ORDER BY e.id LIMIT ?1"))?
                 .query_map([SEARCH_LIMIT as i64], read_exercise)?
                 .collect();
         }
@@ -83,23 +108,22 @@ impl Database {
         // most of the table can still stop at the limit.
         let end = format!("{start}{}", char::MAX);
         let mut found: Vec<Exercise> = connection
-            .prepare_cached(
-                "SELECT name, goal, min_reps, max_reps FROM exercises
-                 WHERE lookup_name >= ?1 AND lookup_name < ?2
-                 ORDER BY lookup_name LIMIT ?3",
-            )?
+            .prepare_cached(&format!(
+                "{SELECT_EXERCISES}
+                 WHERE e.lookup_name >= ?1 AND e.lookup_name < ?2
+                 ORDER BY e.lookup_name LIMIT ?3"
+            ))?
             .query_map(params![start, end, SEARCH_LIMIT as i64], read_exercise)?
             .collect::<Result<_, _>>()?;
 
         let words = search_words(&start);
         if found.len() < SEARCH_LIMIT && !words.is_empty() {
             let containing: Vec<Exercise> = connection
-                .prepare_cached(
-                    "SELECT e.name, e.goal, e.min_reps, e.max_reps
-                     FROM exercise_search AS s JOIN exercises AS e ON e.id = s.rowid
+                .prepare_cached(&format!(
+                    "{SELECT_EXERCISES} JOIN exercise_search AS s ON s.rowid = e.id
                      WHERE exercise_search MATCH ?1
-                     ORDER BY s.rowid LIMIT ?2",
-                )?
+                     ORDER BY s.rowid LIMIT ?2"
+                ))?
                 .query_map(params![words, SEARCH_LIMIT as i64], read_exercise)?
                 .collect::<Result<_, _>>()?;
             for exercise in containing {
@@ -137,6 +161,35 @@ impl Database {
         Ok(known_exercises)
     }
 
+    /// Finds the exercise with this name, if it is in the list.
+    pub fn exercise(&self, name: &str) -> rusqlite::Result<Option<Exercise>> {
+        self.connection()
+            .prepare_cached(&format!("{SELECT_EXERCISES} WHERE e.lookup_name = ?1"))?
+            .query_row([lookup_name(name)], read_exercise)
+            .optional()
+    }
+
+    /// Replaces the muscles of an exercise in the list.
+    pub fn set_muscles(&self, new: &NewMuscles) -> Result<Exercise, AddError> {
+        check_muscles(&new.muscles)?;
+        {
+            let mut connection = self.connection();
+            let transaction = connection.transaction()?;
+            let id: i64 = transaction
+                .query_row(
+                    "SELECT id FROM exercises WHERE lookup_name = ?1",
+                    [lookup_name(&new.name)],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(AddError::NotInList)?;
+            transaction.execute("DELETE FROM exercise_muscles WHERE exercise_id = ?1", [id])?;
+            insert_muscles(&transaction, id, &new.muscles)?;
+            transaction.commit()?;
+        }
+        self.exercise(&new.name)?.ok_or(AddError::NotInList)
+    }
+
     pub fn add_exercise(&self, new: &NewExercise) -> Result<Exercise, AddError> {
         let name = clean_name(&new.name);
         if name.is_empty() {
@@ -154,10 +207,13 @@ impl Database {
         if new.goal == Goal::GeneralStrength && rep_range.max() > MAX_CHOSEN_REPS {
             return Err(AddError::TooManyStrengthReps);
         }
+        check_muscles(&new.muscles)?;
 
-        let inserted = self.connection().execute(
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let inserted = transaction.query_row(
             "INSERT INTO exercises (name, lookup_name, goal, min_reps, max_reps)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
             params![
                 name,
                 lookup_name(&name),
@@ -165,19 +221,46 @@ impl Database {
                 rep_range.min(),
                 rep_range.max()
             ],
+            |row| row.get(0),
         );
         match inserted {
-            Ok(_) => Ok(Exercise {
-                name,
-                goal: new.goal,
-                rep_range,
-            }),
+            Ok(id) => {
+                insert_muscles(&transaction, id, &new.muscles)?;
+                transaction.commit()?;
+                Ok(Exercise {
+                    name,
+                    goal: new.goal,
+                    rep_range,
+                    muscles: new.muscles.clone(),
+                })
+            }
             Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
                 Err(AddError::AlreadyExists { name })
             }
             Err(error) => Err(error.into()),
         }
     }
+}
+
+fn check_muscles(muscles: &Muscles) -> Result<(), AddError> {
+    let mut seen = BTreeSet::new();
+    let mut all = muscles.direct.iter().chain(&muscles.indirect);
+    if all.all(|muscle| seen.insert(muscle)) {
+        Ok(())
+    } else {
+        Err(AddError::RepeatedMuscle)
+    }
+}
+
+fn insert_muscles(connection: &Connection, id: i64, muscles: &Muscles) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare_cached(
+        "INSERT INTO exercise_muscles (exercise_id, muscle, is_direct)
+         SELECT ?1, value, ?3 FROM json_each(?2)",
+    )?;
+    for (muscles, is_direct) in [(&muscles.direct, true), (&muscles.indirect, false)] {
+        statement.execute(params![id, to_json(muscles)?, is_direct])?;
+    }
+    Ok(())
 }
 
 /// Turns text into a full-text query that matches the start of each word. Each
@@ -195,7 +278,20 @@ fn read_exercise(row: &Row<'_>) -> rusqlite::Result<Exercise> {
         name: row.get(0)?,
         goal: read_goal(row, 1)?,
         rep_range: read_rep_range(row, 2)?,
+        muscles: Muscles {
+            direct: read_muscles(row, 4)?,
+            indirect: read_muscles(row, 5)?,
+        },
     })
+}
+
+/// Reads a JSON list of muscles, in the order of [`Muscle::ALL`].
+fn read_muscles(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<Muscle>> {
+    let muscles: String = row.get(column)?;
+    let mut muscles: Vec<Muscle> =
+        serde_json::from_str(&muscles).map_err(|error| invalid_column(column, error))?;
+    muscles.sort();
+    Ok(muscles)
 }
 
 fn read_goal(row: &Row<'_>, column: usize) -> rusqlite::Result<Goal> {
@@ -227,6 +323,7 @@ mod tests {
             goal: Goal::GeneralStrength,
             min_reps: None,
             max_reps: None,
+            muscles: Muscles::default(),
         }
     }
 
@@ -235,7 +332,7 @@ mod tests {
         let db = Database::in_memory().unwrap();
         let connection = db.connection();
         let exercises: Vec<Exercise> = connection
-            .prepare("SELECT name, goal, min_reps, max_reps FROM exercises")
+            .prepare(SELECT_EXERCISES)
             .unwrap()
             .query_map([], read_exercise)
             .unwrap()
@@ -250,6 +347,23 @@ mod tests {
                 exercise.goal.rep_range(),
                 "{exercise:?}"
             );
+        }
+    }
+
+    #[test]
+    fn every_exercise_in_the_starting_list_has_muscles() {
+        let db = Database::in_memory().unwrap();
+        let connection = db.connection();
+        let exercises: Vec<Exercise> = connection
+            .prepare(SELECT_EXERCISES)
+            .unwrap()
+            .query_map([], read_exercise)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for exercise in exercises {
+            assert!(!exercise.muscles.direct.is_empty(), "{exercise:?}");
+            assert!(check_muscles(&exercise.muscles).is_ok(), "{exercise:?}");
         }
     }
 
