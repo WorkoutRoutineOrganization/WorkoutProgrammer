@@ -40,6 +40,7 @@ pub struct ProgramSummary {
 pub struct SavedProgram {
     #[serde(flatten)]
     pub summary: ProgramSummary,
+    /// Those of the last block, if the program follows emerging strategies.
     pub settings: Box<RawValue>,
     pub program: Box<RawValue>,
 }
@@ -139,7 +140,14 @@ impl Database {
     pub fn program(&self, id: i64) -> rusqlite::Result<Option<SavedProgram>> {
         self.connection()
             .prepare_cached(
-                "SELECT id, name, created_at, settings, program FROM programs WHERE id = ?1",
+                "SELECT id, name, created_at,
+                        coalesce(
+                            (SELECT settings FROM program_blocks
+                             WHERE program_id = programs.id ORDER BY number DESC LIMIT 1),
+                            settings
+                        ),
+                        program
+                 FROM programs WHERE id = ?1",
             )?
             .query_row([id], read_program)
             .optional()

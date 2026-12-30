@@ -153,6 +153,11 @@ pub(crate) fn planned_exercise(
         }))
 }
 
+/// Rounds an estimated 1RM to 0.1 kg. More digits would only look exact.
+pub(crate) fn round_estimate(weight_kg: f64) -> f64 {
+    (weight_kg * 10.0).round() / 10.0
+}
+
 /// How many sets were planned for an exercise, not counting its top set.
 pub(crate) fn planned_sets(exercise: &Value) -> Option<u8> {
     u8::deserialize(&exercise["sets"]).ok()

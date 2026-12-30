@@ -505,6 +505,7 @@ async fn a_logged_top_set_can_be_read_and_corrected() {
     expected["id"] = log["id"].clone();
     expected["program_id"] = log["program_id"].clone();
     expected["program_name"] = json!("Peak");
+    expected["estimated_one_rep_max_kg"] = json!(151.6);
     expected["dropset_reps"] = json!(1);
     expected["planned_dropsets"] = Value::Null;
     expected["dropsets_done"] = Value::Null;
@@ -1152,4 +1153,227 @@ async fn the_smallest_weight_step_can_be_chosen() {
         assert!(body["error"].is_string());
     }
     assert_eq!(get(app, path).await.1, with(json!(5.0)));
+}
+
+/// Heavy squats on Monday and Friday, for a program that repeats its week.
+fn emerging_settings() -> Value {
+    json!({
+        "method": "emerging_strategies",
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+        "exercises": [{
+            "name": "Back squat",
+            "days": ["monday", "friday"],
+            "top_sets": { "monday": { "reps": 1 }, "friday": { "reps": 5 } },
+        }],
+    })
+}
+
+async fn save_emerging(app: Router, name: &str) -> String {
+    let new = json!({ "name": name, "settings": emerging_settings() });
+    let (status, saved) = post(app, "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    format!("/api/programs/{}", saved["id"])
+}
+
+async fn add_week(app: Router, program: &str, after: usize, next: &str) -> (StatusCode, Value) {
+    let new = json!({ "after_week": after, "next": next });
+    post(app, &format!("{program}/weeks"), new).await
+}
+
+/// Logs both top sets of a week, with weights that point to about this 1RM.
+async fn log_week(app: Router, program: &str, week: usize, one_rep_max: f64) {
+    for (day, reps, share) in [("monday", 1, 0.93), ("friday", 5, 0.84)] {
+        let log = json!({
+            "week": week, "day": day, "exercise": "Back squat", "performed_on": "2026-01-05",
+            "weight_kg": one_rep_max * share, "reps": reps, "rpe": 8,
+        });
+        let path = format!("{program}/top-sets");
+        let (status, body) = send_json(app.clone(), Method::PUT, &path, log).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+async fn progress(app: Router, program: &str) -> Value {
+    let (status, body) = get(app, &format!("{program}/progress")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+#[tokio::test]
+async fn a_logged_top_set_estimates_the_one_rep_max() {
+    let app = new_app();
+    let program = save_emerging(app.clone(), "Squats").await;
+    log_week(app.clone(), &program, 1, 200.0).await;
+
+    let (_, logs) = get(app.clone(), &format!("{program}/top-sets")).await;
+    let estimate = logs[0]["estimated_one_rep_max_kg"].as_f64().unwrap();
+    assert!((estimate - 200.0).abs() < 1.5, "{estimate}");
+
+    let (status, estimates) = get(app.clone(), "/api/one-rep-maxes/estimates").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(estimates[0]["exercise"], "Back squat");
+    assert_eq!(estimates[0]["sets"], 2);
+    // It doesn't replace the user's own.
+    assert_eq!(get(app, "/api/one-rep-maxes").await.1, json!([]));
+}
+
+#[tokio::test]
+async fn an_easy_top_set_gives_no_estimate() {
+    let app = new_app();
+    let path = save_with_top_set(app.clone(), "Easy").await;
+    let (status, log) = send_json(
+        app.clone(),
+        Method::PUT,
+        &path,
+        squat_log(json!({ "rpe": 6 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{log}");
+    assert_eq!(log["estimated_one_rep_max_kg"], Value::Null);
+    assert_eq!(get(app, "/api/one-rep-maxes/estimates").await.1, json!([]));
+}
+
+#[tokio::test]
+async fn a_week_is_repeated_until_the_lift_stalls() {
+    let app = new_app();
+    let program = save_emerging(app.clone(), "Squats").await;
+    assert_eq!(
+        progress(app.clone(), &program).await["suggestion"],
+        "finish_week"
+    );
+
+    let maxes = [200.0, 204.0, 208.0, 208.0, 207.0, 206.0];
+    let mut seen = Vec::new();
+    for (week, max) in (1..).zip(maxes) {
+        log_week(app.clone(), &program, week, max).await;
+        seen.push(progress(app.clone(), &program).await["suggestion"].clone());
+        if week < maxes.len() {
+            let (status, saved) = add_week(app.clone(), &program, week, "repeat").await;
+            assert_eq!(status, StatusCode::CREATED);
+            let weeks = &saved["program"]["weeks"];
+            assert_eq!(weeks[week], weeks[0]);
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            "repeat",
+            "repeat",
+            "repeat",
+            "repeat",
+            "repeat",
+            "easier_week"
+        ]
+    );
+    let last = progress(app.clone(), &program).await;
+    assert_eq!(last["lifts"][0]["state"], "stalled");
+    assert_eq!(last["lifts"][0]["weeks"].as_array().unwrap().len(), 6);
+
+    // Two easier weeks suit a block of six.
+    let (_, saved) = add_week(app.clone(), &program, 6, "easier_week").await;
+    let easier = &saved["program"]["weeks"][6];
+    assert_eq!(easier["block"], json!({ "number": 1, "phase": "easier" }));
+    assert_eq!(
+        easier["workouts"][0]["exercises"][0]["top_set"],
+        Value::Null
+    );
+    let log = json!({
+        "week": 7, "day": "friday", "exercise": "Back squat", "performed_on": "2026-01-05",
+        "weight_kg": 120, "sets_done": 3, "reps": 3,
+    });
+    let path = format!("{program}/regular-sets");
+    let (status, _) = send_json(app.clone(), Method::PUT, &path, log.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        progress(app.clone(), &program).await["suggestion"],
+        "easier_week"
+    );
+
+    add_week(app.clone(), &program, 7, "easier_week").await;
+    let mut log = log;
+    log["week"] = json!(8);
+    send_json(app.clone(), Method::PUT, &path, log).await;
+    assert_eq!(
+        progress(app.clone(), &program).await["suggestion"],
+        "new_block"
+    );
+
+    let (status, body) = add_week(app.clone(), &program, 8, "repeat").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let mut settings = emerging_settings();
+    settings["weeks"][0]["volume"] = json!("high");
+    let new = json!({ "after_week": 8, "next": "new_block", "settings": settings });
+    let (status, saved) = post(app.clone(), &format!("{program}/weeks"), new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["settings"], settings);
+    assert_eq!(
+        saved["program"]["weeks"][8]["block"],
+        json!({ "number": 2, "phase": "development" })
+    );
+
+    // Only the new block counts for whether the lift stalled.
+    log_week(app.clone(), &program, 9, 206.0).await;
+    let now = progress(app, &program).await;
+    assert_eq!(now["lifts"][0]["state"], "too_early");
+    assert_eq!(now["suggestion"], "repeat");
+    assert_eq!(now["lifts"][0]["weeks"][6]["block"], 2);
+}
+
+#[tokio::test]
+async fn a_week_added_by_mistake_can_be_removed() {
+    let app = new_app();
+    let program = save_emerging(app.clone(), "Squats").await;
+    let (status, _) = delete(app.clone(), &format!("{program}/weeks/1")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut settings = emerging_settings();
+    settings["weeks"][0]["volume"] = json!("low");
+    let new = json!({ "after_week": 1, "next": "new_block", "settings": settings });
+    post(app.clone(), &format!("{program}/weeks"), new).await;
+
+    let (status, saved) = delete(app.clone(), &format!("{program}/weeks/2")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["program"]["weeks"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["settings"], emerging_settings());
+
+    add_week(app.clone(), &program, 1, "repeat").await;
+    log_week(app.clone(), &program, 2, 200.0).await;
+    let (status, _) = delete(app.clone(), &format!("{program}/weeks/1")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = delete(app.clone(), &format!("{program}/weeks/2")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // A program with later blocks can still be deleted.
+    let new = json!({ "after_week": 2, "next": "new_block", "settings": settings });
+    post(app.clone(), &format!("{program}/weeks"), new).await;
+    assert_eq!(delete(app, &program).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn explains_why_a_week_was_not_added() {
+    let app = new_app();
+    let program = save_emerging(app.clone(), "Squats").await;
+    assert_eq!(
+        add_week(app.clone(), &program, 1, "repeat").await.0,
+        StatusCode::CREATED
+    );
+    // The same request again, such as after a double tap.
+    let (status, body) = add_week(app.clone(), &program, 1, "repeat").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let mut light = emerging_settings();
+    light["weeks"][0]["intensity"] = json!("light");
+    let new = json!({ "after_week": 2, "next": "new_block", "settings": light });
+    let (status, _) = post(app.clone(), &format!("{program}/weeks"), new).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let planned = save(app.clone(), "Planned").await;
+    let planned = format!("/api/programs/{}", planned["id"]);
+    let (status, _) = add_week(app.clone(), &planned, 1, "repeat").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = get(app.clone(), &format!("{planned}/progress")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = add_week(app, "/api/programs/99", 1, "repeat").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

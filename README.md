@@ -1,7 +1,7 @@
 # WorkoutProgrammer
 A rewrite of the workoutroutinegenerator as an application
 
-It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, the days for each exercise, and the top set for each of those days. Every week has the same exercises on the same days. Sets, reps and percentages follow from these, within the suggested reps for each exercise.
+It creates a training program from a list of weeks and a list of exercises. You choose the intensity and volume of each week, the days for each exercise, and the top set for each of those days. Every week has the same exercises on the same days. A program can also start with one week that you repeat for as long as it works, with [emerging strategies](#emerging-strategies). Sets, reps and percentages follow from these, within the suggested reps for each exercise.
 
 ## Run it
 With [Rust](https://rustup.rs) installed:
@@ -121,10 +121,47 @@ An exercise can have a top set of 6 to 12 reps instead, for building muscle. Vol
 
 General Gainz sets the method, but RPE 9, how the RPE picks the share, how the number of sets is chosen, and going past 10 reps are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
 
+## Emerging strategies
+A program can follow [emerging strategies](https://download.styrke.dk/?file=S02.+RTS-seminar+december+2019++2.+Emerging+Strategies+Basics.pdf&page=traening) instead of weeks that are planned in advance. The method is Mike Tuchscherer's, of Reactive Training Systems:
+
+1. **Repeat one week.** You choose one week, and do it again for as long as your lifts go up. The RPE sets the weight of the top sets, so it rises with your strength.
+2. **Take easier weeks once progress stops.** They are usually called a pivot. They have the same exercises and days at Light intensity, no top sets, and at most half of the sets. A third of the block's length is suggested, as in the seminar linked above, and at least one week.
+3. **Start a new block with a changed week.** You choose what changes, such as the volume, the intensity, the top sets or the exercises. The app doesn't suggest what, because logs can show that progress stopped but not why.
+
+The app suggests the next step after the last workout of each week, but **you always decide**. Any week without logs can be taken back while it is the last one. The method is chosen when a program is created and can't change later. A new program with the other method can start from the settings of an old one.
+
+The week needs an intensity from Moderate to Heavy+ and at least one top set, because the app follows the 1RMs estimated from top sets.
+
+### How the 1RM is estimated
+The RPE of a logged top set gives the reps that were left. The Max curve gives the percentage for all the reps that were possible. A single of 140 kg at RPE 8 could have been 3 reps, which is 93%, so the estimate is about 151 kg. This is the calculation behind the guide weights turned around, except that one rep at RPE 10 counts as 100%.
+
+- **There is no estimate below RPE 7**, or for more than 15 possible reps. In [one study](https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2020.565416/pdf), summarised in its introduction, people were off by about 2 reps with 1 left, 4 with 3 left, and 5 with 5 left.
+- **A week's estimate combines its days.** Each day is only compared with the same day in other weeks, so a missed day doesn't look like a change in strength.
+- **An exercise's current estimate** is the average of its latest top sets, up to 3, from the 4 weeks before the newest. It never replaces a [1RM you entered](#your-1rms).
+
+### When progress has stopped
+A lift has stalled when the average of its last two weeks is no better than that of two weeks in a row before them. It needs 5 logged weeks in the block first. An easier week is suggested when more lifts have stalled than still go up.
+
+Waiting this long is on purpose. Even tested 1RMs vary by [about 2.5%](https://openrepository.aut.ac.nz/bitstreams/890943e2-ab7d-4276-9abe-b1ed85c6a02d/download) to [4.2%](https://pubmed.ncbi.nlm.nih.gov/32681399/) from one time to the next. That is as much as a few weeks of progress. Some rules were compared in a simulation of a lift that gains 1% a week and peaks in week 6:
+
+| Rule | Stops too early, estimates vary by 1.7% | Stops too early, estimates vary by 3% | Weeks too late on average |
+|---|---|---|---|
+| No new best for 2 weeks | 36% | 55% | 0.7–1.5 |
+| No new best for 3 weeks | 9% | 20% | 2.6–3.7 |
+| This app's rule | 12% | 29% | 1.2–2.1 |
+
+Known limits:
+
+- **The method itself is barely tested.** No controlled trial of emerging strategies was found in a quick search. It comes from coaching practice.
+- **Easier weeks are for recovery, not a proven way to get stronger.** In [a trial with 39 trained people](https://pmc.ncbi.nlm.nih.gov/articles/PMC10809978/), a week off halfway through 9 weeks probably cost a little strength, and made no difference to muscle growth. That was a full week off, and not after a stall.
+- **A slow lift can look stalled.** In the simulation, a lift that gains only 0.5% a week is stopped too early 33–45% of the time.
+- **Weeks count by their number, not their date.** A break between two weeks isn't noticed.
+- **The app doesn't learn your time to peak yet.** That needs several finished blocks.
+
 ## Saved programs
 A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged sets are kept.
 
-Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
+Both the settings and the resulting sets, reps and percentages are saved. A saved program therefore stays as it was, apart from weeks added to emerging strategies, when the exercise list or the way work is chosen changes. Creating it again from its settings uses the current rules.
 
 Older programs were saved with one top set for all of an exercise's days, and the form gives it to each day. The oldest have top set reps for each week. When every week has the same, the form uses them for each day. Otherwise it sets those top sets to auto and says so.
 
@@ -162,7 +199,7 @@ Known limits:
 ## Your 1RMs
 A 1RM can be saved for each exercise, so that an app can show the plan's percentages in kg. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
 
-The user enters it. It isn't worked out from logged sets, and logging a heavier set doesn't change it. Programs still store only percentages, so a new 1RM applies to every program at once. Saving one replaces the exercise's earlier one, without keeping a history.
+The user enters it. The API also gives [estimates from logged top sets](#how-the-1rm-is-estimated), but they never change it. Programs still store only percentages, so a new 1RM applies to every program at once. Saving one replaces the exercise's earlier one, without keeping a history.
 
 Known limits:
 
@@ -226,6 +263,8 @@ Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy
 
 A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. `backoff_reps`, from 1 to 12, is the reps in each backoff set. `backoff_drop_percent`, from 0 to 50, is how much lighter they are than the top set. Neither can be used with a volume top set. What is left out is chosen by each week's settings, or for `backoff_reps` by the exercise's `reps` if it has them, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
 
+Add `"method": "emerging_strategies"` for [emerging strategies](#emerging-strategies), with only the week to repeat in `weeks`. Its weeks in the response also have a `block`, with its `number` and the `phase`, which is `development` or `easier`. Without a `method`, all weeks are planned in advance.
+
 The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
@@ -254,6 +293,16 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 
 `GET /api/programs` lists the `id`, `name` and `created_at` of every saved program, newest first. `GET /api/programs/{id}` returns one in full.
 
+`POST /api/programs/{id}/weeks` adds a week to a program that follows emerging strategies, and returns the whole program. `next` is `repeat`, `easier_week` or `new_block`, which also needs the `settings` of the new week. `after_week` is the number of weeks the program has now, so that a request sent twice adds only one.
+
+```json
+{ "after_week": 5, "next": "easier_week" }
+```
+
+`DELETE /api/programs/{id}/weeks/{week}` removes the last week if it has no logs. After a new block, the program's `settings` are those of the last block.
+
+`GET /api/programs/{id}/progress` returns how it is going. `suggestion` is `finish_week`, `repeat`, `easier_week` or `new_block`. `block_weeks` and `easier_weeks` count the weeks so far, and `suggested_easier_weeks` is how many suit the block. Each of the `lifts` has its estimated 1RM for each of its `weeks`, and a `state`, which is `too_early`, `progressing`, `stalled` or `null`.
+
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
 
 `POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
@@ -274,7 +323,7 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 }
 ```
 
-The response adds the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. It also has the `planned_dropsets`, which is `null` if the program has none there, and the `dropsets_done`, which is `null` until logged. `planned_backoff_sets` and `backoff_sets_done` are the same for backoff sets. `GET /api/programs/{id}/top-sets` lists a program's logs.
+The response adds the `estimated_one_rep_max_kg`, which is `null` if the set was too easy or too long to tell, the `dropset_reps` to do after it if it was a volume top set, the log's `id`, and the `program_id` and `program_name`, which are `null` once the program is deleted. It also has the `planned_dropsets`, which is `null` if the program has none there, and the `dropsets_done`, which is `null` until logged. `planned_backoff_sets` and `backoff_sets_done` are the same for backoff sets. `GET /api/programs/{id}/top-sets` lists a program's logs.
 
 `PATCH /api/top-sets/{id}` logs how many dropsets were done after a volume top set, from 0 to 100, and returns the whole log. Send the new total each time, not the change, so that a request sent twice doesn't count twice.
 
@@ -311,6 +360,8 @@ The response adds the `planned_sets`, the log's `id`, and the `program_id` and `
 ```
 
 The response adds the `updated_at` time in UTC. `GET /api/one-rep-maxes` lists all of them by name, and `DELETE /api/one-rep-maxes?exercise=back squat` deletes one.
+
+`GET /api/one-rep-maxes/estimates` lists the estimates from logged top sets, each with the number of `sets` it is the average of and the date of the newest, `performed_on`.
 
 `GET /api/settings` returns the settings, and `PATCH /api/settings` changes them. `weight_increment_kg` must be 0.5, 1, 1.25, 2, 2.5 or 5.
 

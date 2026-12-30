@@ -1,13 +1,21 @@
 //! The 1RMs that users enter for their exercises, so that the percentages in a program
-//! can be shown in kg. They aren't worked out from logs.
+//! can be shown in kg, and the ones estimated from logged top sets. An estimate never
+//! replaces an entered 1RM by itself.
 
 use std::fmt;
 
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
+use workout_core::estimate_one_rep_max;
 
 use crate::database::{Database, MAX_NAME_LENGTH, clean_name, lookup_name};
-use crate::logs::MAX_WEIGHT_KG;
+use crate::logs::{MAX_WEIGHT_KG, round_estimate};
+
+/// An estimate is the average of up to this many sets, because single ones vary.
+const SETS_IN_ESTIMATE: usize = 3;
+
+/// The sets in an estimate are at most this many days older than the newest.
+const DAYS_IN_ESTIMATE: f64 = 28.0;
 
 /// A 1RM to save. It replaces the exercise's earlier one.
 #[derive(Debug, Clone, Deserialize)]
@@ -22,6 +30,17 @@ pub struct OneRepMax {
     pub weight_kg: f64,
     /// In UTC, such as `2026-12-24T19:02:30Z`.
     pub updated_at: String,
+}
+
+/// A 1RM worked out from an exercise's latest logged top sets.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EstimatedOneRepMax {
+    pub exercise: String,
+    pub weight_kg: f64,
+    /// How many logged sets it is the average of.
+    pub sets: usize,
+    /// The date of the newest of them.
+    pub performed_on: String,
 }
 
 #[derive(Debug)]
@@ -88,6 +107,59 @@ impl Database {
             )?
             .query_map([], read_one_rep_max)?
             .collect()
+    }
+
+    /// Lists the estimated 1RM of every exercise with logged top sets that allow one, by
+    /// the exercise's name.
+    pub fn estimated_one_rep_maxes(&self) -> rusqlite::Result<Vec<EstimatedOneRepMax>> {
+        struct Estimate {
+            lookup_name: String,
+            exercise: String,
+            performed_on: String,
+            day_number: f64,
+            weight_kg: f64,
+        }
+        let connection = self.connection();
+        let mut statement = connection.prepare_cached(
+            "SELECT lookup_name, exercise, performed_on, julianday(performed_on),
+                    weight_kg, reps, rpe
+             FROM top_set_logs ORDER BY lookup_name, performed_on DESC, id DESC",
+        )?;
+        let estimates = statement
+            .query_map([], |row| {
+                let estimate = estimate_one_rep_max(row.get(4)?, row.get(5)?, row.get(6)?);
+                estimate
+                    .map(|weight_kg| {
+                        Ok(Estimate {
+                            lookup_name: row.get(0)?,
+                            exercise: row.get(1)?,
+                            performed_on: row.get(2)?,
+                            day_number: row.get(3)?,
+                            weight_kg,
+                        })
+                    })
+                    .transpose()
+            })?
+            .filter_map(Result::transpose)
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(estimates
+            .chunk_by(|a, b| a.lookup_name == b.lookup_name)
+            .map(|sets| {
+                let newest = &sets[0];
+                let latest: Vec<f64> = sets
+                    .iter()
+                    .take(SETS_IN_ESTIMATE)
+                    .take_while(|set| newest.day_number - set.day_number <= DAYS_IN_ESTIMATE)
+                    .map(|set| set.weight_kg)
+                    .collect();
+                EstimatedOneRepMax {
+                    exercise: newest.exercise.clone(),
+                    weight_kg: round_estimate(latest.iter().sum::<f64>() / latest.len() as f64),
+                    sets: latest.len(),
+                    performed_on: newest.performed_on.clone(),
+                }
+            })
+            .collect())
     }
 
     /// Deletes an exercise's 1RM. Returns whether it had one.

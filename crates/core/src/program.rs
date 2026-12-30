@@ -29,9 +29,30 @@ pub const MAX_WEEKS: usize = 52;
 /// The reps that can be chosen for an exercise that isn't in the list.
 const ANY_CHOSEN_REPS: RepRange = RepRange::up_to(MAX_CHOSEN_REPS);
 
+/// How the weeks of a program are decided.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    /// All of them in advance.
+    #[default]
+    PlannedWeeks,
+    /// Mike Tuchscherer's emerging strategies: one week is repeated for as long as it
+    /// works. Then come easier weeks, and a block that repeats a changed week.
+    EmergingStrategies,
+}
+
+impl Method {
+    fn is_planned(&self) -> bool {
+        *self == Self::PlannedWeeks
+    }
+}
+
 /// The weeks to plan, in order, and the exercises to do in each of them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgramRequest {
+    #[serde(default, skip_serializing_if = "Method::is_planned")]
+    pub method: Method,
+    /// For emerging strategies, only the week to repeat.
     pub weeks: Vec<WeekSettings>,
     pub exercises: Vec<ExercisePlan>,
 }
@@ -76,8 +97,28 @@ pub struct Program {
 pub struct Week {
     #[serde(flatten)]
     pub settings: WeekSettings,
+    /// Only for emerging strategies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<BlockWeek>,
     /// One workout for each training day, Monday first. Rest days are left out.
     pub workouts: Vec<Workout>,
+}
+
+/// Where a week is in a program that follows emerging strategies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockWeek {
+    /// The block, counted from 1. It includes the easier weeks after it.
+    pub number: usize,
+    pub phase: Phase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// The week that is repeated.
+    Development,
+    /// Easier weeks before the next block, usually called a pivot.
+    Easier,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -99,6 +140,8 @@ pub struct PlannedExercise {
 pub enum RequestError {
     NoWeeks,
     TooManyWeeks,
+    NotOneWeek,
+    NothingToFollow,
     NoExercises,
     BlankName,
     NoDays {
@@ -141,6 +184,14 @@ impl fmt::Display for RequestError {
         match self {
             Self::NoWeeks => write!(f, "Add at least one week."),
             Self::TooManyWeeks => write!(f, "A program can have at most {MAX_WEEKS} weeks."),
+            Self::NotOneWeek => write!(
+                f,
+                "Emerging strategies repeats one week, so give only that one."
+            ),
+            Self::NothingToFollow => write!(
+                f,
+                "Emerging strategies follows your top sets to see when progress stops. Pick Moderate, Moderate+, Heavy or Heavy+, and give at least one exercise a top set."
+            ),
             Self::NoExercises => write!(f, "Add at least one exercise."),
             Self::BlankName => write!(f, "Every exercise needs a name."),
             Self::NoDays { exercise } => write!(f, "Pick at least one day for {exercise}."),
@@ -222,8 +273,45 @@ pub fn generate_program(
         .iter()
         .zip(1..)
         .map(|(&settings, week)| generate_week(settings, week, &request.exercises, known_exercises))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    let block = match request.method {
+        Method::PlannedWeeks => None,
+        Method::EmergingStrategies => Some(BlockWeek {
+            number: 1,
+            phase: Phase::Development,
+        }),
+    };
+    let weeks = weeks
+        .into_iter()
+        .map(|week| Week { block, ..week })
+        .collect();
     Ok(Program { weeks })
+}
+
+/// Builds an easier week to do once the week in `request` stops working. It has the
+/// same exercises and days, with light weights, no top sets, and at most half of the
+/// sets.
+pub fn generate_easier_week(
+    request: &ProgramRequest,
+    known_exercises: &HashMap<String, KnownExercise>,
+) -> Result<Week, RequestError> {
+    let program = generate_program(request, known_exercises)?;
+    let light = WeekSettings {
+        intensity: Intensity::Light,
+        volume: Volume::Low,
+    };
+    let mut week = generate_week(light, 1, &request.exercises, known_exercises)?;
+    // Both weeks have the same workouts and exercises, in the same order.
+    let hard_workouts = program.weeks.iter().take(1).flat_map(|week| &week.workouts);
+    for (workout, hard) in week.workouts.iter_mut().zip(hard_workouts) {
+        for (exercise, hard) in workout.exercises.iter_mut().zip(&hard.exercises) {
+            let work = &hard.prescription;
+            let hard_sets = work.sets + u8::from(work.top_set.is_some());
+            let sets = &mut exercise.prescription.sets;
+            *sets = (*sets).min(hard_sets.div_ceil(2));
+        }
+    }
+    Ok(week)
 }
 
 /// Plans the week with the number `week`, counted from 1.
@@ -282,7 +370,11 @@ fn generate_week(
             Ok(Workout { day, exercises })
         })
         .collect::<Result<_, _>>()?;
-    Ok(Week { settings, workouts })
+    Ok(Week {
+        settings,
+        block: None,
+        workouts,
+    })
 }
 
 fn validate(
@@ -325,6 +417,15 @@ fn validate(
             validate_reps(name, choice.backoff_reps, rep_range)?;
         }
         validate_reps(name, exercise.reps, rep_range)?;
+    }
+    if request.method == Method::EmergingStrategies {
+        let [WeekSettings { intensity, volume }] = request.weeks[..] else {
+            return Err(RequestError::NotOneWeek);
+        };
+        let is_followed = |exercise: &ExercisePlan| !exercise.top_sets.is_empty();
+        if !has_top_sets(intensity, volume) || !request.exercises.iter().any(is_followed) {
+            return Err(RequestError::NothingToFollow);
+        }
     }
     Ok(())
 }
@@ -408,6 +509,7 @@ mod tests {
 
     fn request(exercises: &[(&str, &[Day])]) -> ProgramRequest {
         ProgramRequest {
+            method: Method::PlannedWeeks,
             weeks: vec![MODERATE],
             exercises: exercises
                 .iter()
@@ -806,5 +908,74 @@ mod tests {
                 exercise: "squat".to_owned()
             })
         );
+    }
+
+    /// A heavy week with a top set for squats, to repeat.
+    fn emerging() -> ProgramRequest {
+        let mut request = request(&[("Squat", &[Day::Monday]), ("Curl", &[Day::Monday])]);
+        request.method = Method::EmergingStrategies;
+        request.weeks = vec![HEAVY];
+        request.exercises[0]
+            .top_sets
+            .insert(Day::Monday, top_set(Some(1)));
+        request
+    }
+
+    #[test]
+    fn emerging_strategies_starts_with_the_week_to_repeat() {
+        let program = generate_program(&emerging(), &HashMap::new()).unwrap();
+        assert_eq!(program.weeks.len(), 1);
+        assert_eq!(
+            program.weeks[0].block,
+            Some(BlockWeek {
+                number: 1,
+                phase: Phase::Development
+            })
+        );
+    }
+
+    #[test]
+    fn emerging_strategies_needs_one_week_with_a_top_set() {
+        let refused = |change: fn(&mut ProgramRequest)| {
+            let mut request = emerging();
+            change(&mut request);
+            generate_program(&request, &HashMap::new()).unwrap_err()
+        };
+        assert_eq!(
+            refused(|request| request.weeks.push(HEAVY)),
+            RequestError::NotOneWeek
+        );
+        assert_eq!(
+            refused(|request| request.weeks[0].intensity = Intensity::Light),
+            RequestError::NothingToFollow
+        );
+        assert_eq!(
+            refused(|request| request.exercises[0].top_sets.clear()),
+            RequestError::NothingToFollow
+        );
+    }
+
+    #[test]
+    fn an_easier_week_is_light_and_has_at_most_half_of_the_sets() {
+        let known = HashMap::from([("Curl".to_owned(), known(Goal::Bodybuilding, 8, 20))]);
+        let request = emerging();
+        let work = |week: &Week| -> Vec<_> {
+            week.workouts[0]
+                .exercises
+                .iter()
+                .map(|exercise| exercise.prescription)
+                .map(|work| {
+                    (
+                        work.top_set.is_some(),
+                        work.sets,
+                        work.percent_of_one_rep_max,
+                    )
+                })
+                .collect()
+        };
+        let hard = &generate_program(&request, &known).unwrap().weeks[0];
+        assert_eq!(work(hard), [(true, 4, Some(86)), (false, 2, None)]);
+        let easy = generate_easier_week(&request, &known).unwrap();
+        assert_eq!(work(&easy), [(false, 3, Some(65)), (false, 1, None)]);
     }
 }

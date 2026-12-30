@@ -4,6 +4,7 @@
 mod coverage;
 mod goal;
 mod intensity;
+mod one_rep_max;
 mod program;
 mod rep_range;
 mod top_set;
@@ -11,9 +12,11 @@ mod top_set;
 pub use coverage::{Coverage, Muscle, Muscles, SetCounts, SetGroup};
 pub use goal::{Goal, KnownExercise};
 pub use intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
+pub use one_rep_max::{LiftState, estimate_one_rep_max, lift_state, weekly_estimates};
 pub use program::{
-    Day, ExercisePlan, MAX_WEEKS, PlannedExercise, Program, ProgramRequest, RequestError, Week,
-    WeekSettings, Workout, generate_program,
+    BlockWeek, Day, ExercisePlan, MAX_WEEKS, Method, Phase, PlannedExercise, Program,
+    ProgramRequest, RequestError, Week, WeekSettings, Workout, generate_easier_week,
+    generate_program,
 };
 pub use rep_range::{InvalidRepRange, MAX_REPS, RepRange};
 pub use top_set::{

@@ -2,6 +2,7 @@
 
 mod coverage;
 mod database;
+mod emerging;
 mod exercises;
 mod logs;
 mod one_rep_maxes;
@@ -22,9 +23,10 @@ use workout_core::{Program, ProgramRequest, RequestError, generate_program};
 
 pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;
+pub use emerging::{LiftProgress, LiftWeek, NewWeek, NextWeek, Progress, Suggestion, WeekError};
 pub use exercises::{AddError, Exercise, NewExercise, NewMuscles, SEARCH_LIMIT};
 pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
-pub use one_rep_maxes::{NewOneRepMax, OneRepMax, OneRepMaxError};
+pub use one_rep_maxes::{EstimatedOneRepMax, NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 pub use regular_sets::{NewRegularSetLog, RegularSetLog};
 pub use settings::{Settings, SettingsChange, SettingsError, WEIGHT_INCREMENTS_KG};
@@ -49,6 +51,9 @@ pub fn app(database: Database) -> Router {
                 .patch(rename_program)
                 .delete(delete_program),
         )
+        .route("/api/programs/{id}/weeks", post(add_week))
+        .route("/api/programs/{id}/weeks/{week}", delete(remove_week))
+        .route("/api/programs/{id}/progress", get(show_progress))
         .route(
             "/api/programs/{id}/top-sets",
             get(list_program_top_sets).put(log_top_set),
@@ -71,6 +76,7 @@ pub fn app(database: Database) -> Router {
                 .put(set_one_rep_max)
                 .delete(delete_one_rep_max),
         )
+        .route("/api/one-rep-maxes/estimates", get(estimate_one_rep_maxes))
         .route("/api/settings", get(get_settings).patch(change_settings))
         .with_state(database)
 }
@@ -165,6 +171,35 @@ async fn delete_program(
     } else {
         Err(ApiError::no_program())
     }
+}
+
+async fn add_week(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    new: Result<Json<NewWeek>, JsonRejection>,
+) -> Result<(StatusCode, Json<SavedProgram>), ApiError> {
+    let Path(id) = id?;
+    let Json(new) = new?;
+    let saved = run_blocking(move || Ok(database.add_week(id, &new)?)).await?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn remove_week(
+    State(database): State<Database>,
+    path: Result<Path<(i64, usize)>, PathRejection>,
+) -> Result<Json<SavedProgram>, ApiError> {
+    let Path((id, week)) = path?;
+    let saved = run_blocking(move || Ok(database.remove_week(id, week)?)).await?;
+    Ok(Json(saved))
+}
+
+async fn show_progress(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<Progress>, ApiError> {
+    let Path(id) = id?;
+    let progress = run_blocking(move || Ok(database.progress(id)?)).await?;
+    Ok(Json(progress))
 }
 
 async fn list_program_top_sets(
@@ -277,6 +312,13 @@ async fn list_one_rep_maxes(
 ) -> Result<Json<Vec<OneRepMax>>, ApiError> {
     let maxes = run_blocking(move || Ok(database.one_rep_maxes()?)).await?;
     Ok(Json(maxes))
+}
+
+async fn estimate_one_rep_maxes(
+    State(database): State<Database>,
+) -> Result<Json<Vec<EstimatedOneRepMax>>, ApiError> {
+    let estimates = run_blocking(move || Ok(database.estimated_one_rep_maxes()?)).await?;
+    Ok(Json(estimates))
 }
 
 async fn set_one_rep_max(
@@ -440,6 +482,26 @@ impl From<LogError> for ApiError {
             | LogError::NoBackoffSets
             | LogError::NotOneCount
             | LogError::InvalidBackoffSets => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        Self {
+            status,
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<WeekError> for ApiError {
+    fn from(error: WeekError) -> Self {
+        let status = match error {
+            WeekError::Database(error) => return error.into(),
+            WeekError::Request(error) => return error.into(),
+            WeekError::NoProgram => return Self::no_program(),
+            WeekError::WeeksChanged | WeekError::HasLogs => StatusCode::CONFLICT,
+            WeekError::NotEmerging
+            | WeekError::TooManyWeeks
+            | WeekError::RepeatAfterEasier
+            | WeekError::NotLastWeek
+            | WeekError::FirstWeek => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {
             status,
