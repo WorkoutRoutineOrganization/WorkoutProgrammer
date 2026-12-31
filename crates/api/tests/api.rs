@@ -1377,3 +1377,90 @@ async fn explains_why_a_week_was_not_added() {
     let (status, _) = add_week(app, "/api/programs/99", 1, "repeat").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+fn cardio(changes: Value) -> Value {
+    let mut log = json!({
+        "performed_on": "2026-12-21",
+        "activity": "Rowing",
+        "minutes": 30,
+        "effort": "easy",
+    });
+    for (key, value) in changes.as_object().unwrap() {
+        log[key] = value.clone();
+    }
+    log
+}
+
+#[tokio::test]
+async fn cardio_can_be_logged_listed_and_deleted() {
+    let app = new_app();
+    let new = cardio(json!({
+        "activity": "  Trail   running ",
+        "effort": "hard",
+        "distance_km": 5.2,
+        "average_heart_rate": 165,
+    }));
+    let (status, newest) = post(app.clone(), "/api/cardio", new).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        newest,
+        json!({
+            "id": 1,
+            "performed_on": "2026-12-21",
+            "activity": "Trail running",
+            "minutes": 30,
+            "effort": "hard",
+            "distance_km": 5.2,
+            "average_heart_rate": 165,
+        })
+    );
+
+    // Logged later, but done earlier.
+    let new = cardio(json!({ "performed_on": "2026-12-14" }));
+    let (_, older) = post(app.clone(), "/api/cardio", new).await;
+    assert_eq!(older["distance_km"], Value::Null);
+    let (_, logs) = get(app.clone(), "/api/cardio").await;
+    assert_eq!(logs, json!([newest, older]));
+
+    let (status, _) = delete(app.clone(), "/api/cardio/1").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = delete(app.clone(), "/api/cardio/1").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, logs) = get(app, "/api/cardio").await;
+    assert_eq!(logs, json!([older]));
+}
+
+#[tokio::test]
+async fn explains_why_cardio_was_not_logged() {
+    let app = new_app();
+    for (changes, message) in [
+        (json!({ "activity": " " }), "The session needs an activity."),
+        (
+            json!({ "activity": "a".repeat(101) }),
+            "The activity can have at most 100 characters.",
+        ),
+        (json!({ "minutes": 0 }), "Minutes must be from 1 to 1440."),
+        (
+            json!({ "distance_km": 0 }),
+            "The distance must be more than 0 and at most 1000 km.",
+        ),
+        (
+            json!({ "average_heart_rate": 300 }),
+            "The average heart rate must be from 30 to 250.",
+        ),
+        (
+            json!({ "performed_on": "2026-02-30" }),
+            "The date must be a real one, such as 2026-12-24.",
+        ),
+        (
+            json!({ "performed_on": "2999-01-01" }),
+            "The date can't be in the future.",
+        ),
+    ] {
+        let (status, body) = post(app.clone(), "/api/cardio", cardio(changes)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], message);
+    }
+    let (_, logs) = get(app, "/api/cardio").await;
+    assert_eq!(logs, json!([]));
+}
