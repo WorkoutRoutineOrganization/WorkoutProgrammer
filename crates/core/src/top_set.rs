@@ -108,8 +108,12 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
 /// within it.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
-/// fewer backoff sets, but at least one. A volume top set replaces `work` with
-/// [`volume_sets`] instead. A chosen number of backoff sets is used as it is.
+/// fewer backoff sets, but at least one. Heavy+ weeks are the exception, because their
+/// totals are too small for that. Every top set there counts as a single, and backoff
+/// singles with low volume all stay.
+///
+/// A volume top set replaces `work` with [`volume_sets`] instead. A chosen number of
+/// backoff sets is used as it is.
 pub(crate) fn add_top_set(
     work: Prescription,
     intensity: Intensity,
@@ -140,7 +144,17 @@ pub(crate) fn add_top_set(
         .or(work.flexible_reps.map(RepRange::min))
         .unwrap_or(1);
     let total_reps = u16::from(work.sets) * u16::from(backoff_reps);
-    let usual_sets = total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps);
+    let is_short_week = (intensity, volume) == (Intensity::HeavyPlus, Volume::Low);
+    let usual_sets = if is_short_week && backoff_reps == 1 {
+        u16::from(work.sets)
+    } else {
+        let counted_reps = if intensity == Intensity::HeavyPlus {
+            1
+        } else {
+            u16::from(reps)
+        };
+        total_reps.saturating_sub(counted_reps) / u16::from(backoff_reps)
+    };
     let sets = choice.backoff_sets.unwrap_or(usual_sets.max(1) as u8);
 
     Prescription {
@@ -230,6 +244,8 @@ fn backoff_percent(work: &Prescription) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::iter::once;
+
     use super::*;
     use crate::goal::{Goal, KnownExercise};
     use crate::intensity::prescribe;
@@ -321,6 +337,17 @@ mod tests {
         assert_eq!(sets(Intensity::Heavy, Volume::Low), [4, 4, 3, 3, 2]);
         assert_eq!(sets(Intensity::Heavy, Volume::Medium), [4, 4, 4, 3, 3]);
         assert_eq!(sets(Intensity::Moderate, Volume::High), [5, 5, 5, 5, 4]);
+    }
+
+    #[test]
+    fn heavy_plus_weeks_keep_their_backoff_sets_after_any_top_set() {
+        for reps in once(None).chain((1..=MAX_HEAVY_REPS).map(Some)) {
+            let sets = VOLUMES.map(|volume| {
+                let work = with_top_set(Intensity::HeavyPlus, volume, None, reps);
+                (work.sets, work.reps.unwrap())
+            });
+            assert_eq!(sets, [(4, 1), (3, 2), (4, 2)], "{reps:?}");
+        }
     }
 
     #[test]
