@@ -4,7 +4,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::goal::KnownExercise;
-use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
+use crate::intensity::{
+    Intensity, MAX_CHOSEN_REPS, MIN_ENDURANCE_REPS, Prescription, Volume, endurance_reps,
+    prescribe, prescribe_endurance,
+};
 use crate::mobility::{Drill, MobilityPlan, Position, drill};
 use crate::rep_range::RepRange;
 use crate::top_set::{
@@ -89,6 +92,10 @@ pub struct ExercisePlan {
     /// other days, and all days in Light and Max weeks, go without.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub top_sets: BTreeMap<Day, TopSetChoice>,
+    /// The days with long sets for strength endurance, in every week. These days can't
+    /// have a top set, and ignore `reps`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub endurance_days: BTreeSet<Day>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -139,6 +146,9 @@ pub struct PlannedExercise {
     pub name: String,
     /// The exercise's suggested reps per set, if it is a known exercise.
     pub rep_range: Option<RepRange>,
+    /// Whether these are long sets for strength endurance. Left out if not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_endurance: bool,
     #[serde(flatten)]
     pub prescription: Prescription,
 }
@@ -163,6 +173,17 @@ pub enum RequestError {
     },
     TopSetWithoutDay {
         exercise: String,
+    },
+    EnduranceWithoutDay {
+        exercise: String,
+    },
+    EnduranceWithTopSet {
+        exercise: String,
+        day: Day,
+    },
+    NoEndurance {
+        exercise: String,
+        range: RepRange,
     },
     NoMobilityDays {
         position: Position,
@@ -234,6 +255,20 @@ impl fmt::Display for RequestError {
             Self::MobilityOnRestDay { position, day } => write!(
                 f,
                 "The {position} mobility is on {day:?}, which has no exercises. Mobility goes after the exercises of a workout."
+            ),
+            Self::EnduranceWithoutDay { exercise } => write!(
+                f,
+                "{exercise} has strength endurance on a day it isn't done. Add the day or remove the choice."
+            ),
+            Self::EnduranceWithTopSet { exercise, day } => write!(
+                f,
+                "{exercise} can have either a top set or strength endurance on {day:?}, not both."
+            ),
+            Self::NoEndurance { exercise, range } => write!(
+                f,
+                "{exercise} can't have strength endurance sets. They have at least {MIN_ENDURANCE_REPS} reps, and it is suggested for {} to {}.",
+                range.min(),
+                range.max()
             ),
             Self::InvalidBackoffSets => write!(
                 f,
@@ -360,6 +395,16 @@ fn generate_week(
                     let known = known_exercises.get(name).copied();
                     let rep_range = known.map(|known| known.rep_range);
                     let WeekSettings { intensity, volume } = settings;
+                    if exercise.endurance_days.contains(&day)
+                        && let Some(reps) = endurance_reps(rep_range)
+                    {
+                        return Ok(PlannedExercise {
+                            name: name.to_owned(),
+                            rep_range,
+                            is_endurance: true,
+                            prescription: prescribe_endurance(volume, reps),
+                        });
+                    }
                     let top_set = exercise
                         .top_sets
                         .get(&day)
@@ -387,6 +432,7 @@ fn generate_week(
                     Ok(PlannedExercise {
                         name: name.to_owned(),
                         rep_range,
+                        is_endurance: false,
                         prescription,
                     })
                 })
@@ -458,6 +504,7 @@ fn validate(
             validate_reps(name, choice.backoff_reps, rep_range)?;
         }
         validate_reps(name, exercise.reps, rep_range)?;
+        validate_endurance(name, exercise, rep_range)?;
     }
     validate_mobility(request)?;
     if request.method == Method::EmergingStrategies {
@@ -505,6 +552,28 @@ fn validate_reps(
         });
     }
     Ok(())
+}
+
+/// Checks the strength endurance days, and that the suggested reps allow them.
+fn validate_endurance(
+    name: &str,
+    plan: &ExercisePlan,
+    rep_range: Option<RepRange>,
+) -> Result<(), RequestError> {
+    let exercise = name.to_owned();
+    if !plan.endurance_days.is_subset(&plan.days) {
+        return Err(RequestError::EnduranceWithoutDay { exercise });
+    }
+    let has_top_set = |day: &&Day| plan.top_sets.contains_key(day);
+    if let Some(&day) = plan.endurance_days.iter().find(has_top_set) {
+        return Err(RequestError::EnduranceWithTopSet { exercise, day });
+    }
+    match rep_range {
+        Some(range) if !plan.endurance_days.is_empty() && endurance_reps(rep_range).is_none() => {
+            Err(RequestError::NoEndurance { exercise, range })
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Checks one day's top set, and that the exercise's suggested reps allow it.
@@ -580,6 +649,7 @@ mod tests {
                     days: days.iter().copied().collect(),
                     reps: None,
                     top_sets: BTreeMap::new(),
+                    endurance_days: BTreeSet::new(),
                 })
                 .collect(),
             mobility: Vec::new(),
@@ -648,6 +718,68 @@ mod tests {
         assert_eq!(
             refusal(vec![mobility(position, &[Day::Monday]); 2]),
             RequestError::DuplicatePosition { position }
+        );
+    }
+
+    #[test]
+    fn endurance_days_have_long_sets_in_every_week() {
+        let mut request = request(&[
+            ("Leg press", &[Day::Monday, Day::Friday]),
+            ("Sled", &[Day::Friday]),
+        ]);
+        request.weeks = vec![MODERATE, HEAVY];
+        request.exercises[0].endurance_days = [Day::Friday].into();
+        // Ignored on that day.
+        request.exercises[0].reps = Some(8);
+        request.exercises[1].endurance_days = [Day::Friday].into();
+        let list = HashMap::from([("Leg press".to_owned(), known(Goal::Bodybuilding, 8, 25))]);
+
+        let program = generate_program(&request, &list).unwrap();
+
+        for (week, sets) in program.weeks.iter().zip([3, 2]) {
+            let monday = &week.workouts[0].exercises[0];
+            assert!(!monday.is_endurance);
+            assert_eq!(monday.prescription.reps, Some(8));
+            for (exercise, most) in week.workouts[1].exercises.iter().zip([25, 20]) {
+                assert!(exercise.is_endurance);
+                let work = &exercise.prescription;
+                assert_eq!(
+                    (work.sets, work.reps, work.percent_of_one_rep_max),
+                    (sets, None, None)
+                );
+                assert_eq!(work.flexible_reps, RepRange::new(15, most).ok());
+            }
+        }
+    }
+
+    #[test]
+    fn explains_why_a_day_cannot_be_for_endurance() {
+        let list = HashMap::from([
+            ("Leg press".to_owned(), known(Goal::Bodybuilding, 8, 20)),
+            ("Back squat".to_owned(), known(Goal::GeneralStrength, 1, 12)),
+        ]);
+        let error = |name: &str, day, top_sets: BTreeMap<_, _>| {
+            let mut request = request(&[(name, &[Day::Monday])]);
+            request.exercises[0].endurance_days = [day].into();
+            request.exercises[0].top_sets = top_sets;
+            generate_program(&request, &list).unwrap_err().to_string()
+        };
+
+        assert_eq!(
+            error("Back squat", Day::Monday, BTreeMap::new()),
+            "Back squat can't have strength endurance sets. They have at least 15 reps, and it is suggested for 1 to 12."
+        );
+        assert_eq!(
+            error("Leg press", Day::Friday, BTreeMap::new()),
+            "Leg press has strength endurance on a day it isn't done. Add the day or remove the choice."
+        );
+        assert_eq!(
+            error(
+                "Leg press",
+                Day::Monday,
+                [(Day::Monday, top_set(Some(8)))].into()
+            ),
+            "Leg press can have either a top set or strength endurance on Monday, not both."
         );
     }
 

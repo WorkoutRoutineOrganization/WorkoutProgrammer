@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::goal::Goal;
-use crate::intensity::most_reps;
+use crate::intensity::{MIN_ENDURANCE_REPS, most_reps};
 use crate::mobility::MobilityMinutes;
 
 /// The least weight for a set that trains max strength, as a percentage of the 1RM.
@@ -22,6 +22,9 @@ const MIN_GROWTH_REPS: u8 = 5;
 
 /// The most reps still possible after a set that counts for building muscle.
 const MAX_GROWTH_REPS_LEFT: f64 = 5.0;
+
+/// The same for a set that trains strength endurance.
+const MAX_ENDURANCE_REPS_LEFT: f64 = 5.0;
 
 /// How much of a set counts for a muscle that only assists.
 const INDIRECT_SHARE: f64 = 0.5;
@@ -100,6 +103,7 @@ pub struct SetCounts {
     pub max_strength: f64,
     pub max_power: f64,
     pub hypertrophy: f64,
+    pub strength_endurance: f64,
     /// Sets that are too light for max strength and too easy to build much muscle.
     pub other: f64,
 }
@@ -147,6 +151,7 @@ impl SetCounts {
         self.max_strength += other.max_strength * share;
         self.max_power += other.max_power * share;
         self.hypertrophy += other.hypertrophy * share;
+        self.strength_endurance += other.strength_endurance * share;
         self.other += other.other * share;
     }
 }
@@ -165,6 +170,8 @@ fn count(goal: Goal, group: SetGroup) -> SetCounts {
     let is_hard = group.are_dropsets
         || group.reps >= MIN_GROWTH_REPS
             && reps_left.is_some_and(|left| left <= MAX_GROWTH_REPS_LEFT);
+    let is_long = group.reps >= MIN_ENDURANCE_REPS
+        && reps_left.is_some_and(|left| left <= MAX_ENDURANCE_REPS_LEFT);
 
     let sets = f64::from(group.sets);
     let sets_if = |trains: bool| if trains { sets } else { 0.0 };
@@ -173,6 +180,7 @@ fn count(goal: Goal, group: SetGroup) -> SetCounts {
         max_strength: sets_if(!is_fast && is_heavy),
         max_power: sets_if(is_fast),
         hypertrophy: sets_if(!is_fast && is_hard),
+        strength_endurance: sets_if(!is_fast && is_long),
         other: sets_if(!is_fast && !is_heavy && !is_hard),
     }
 }
@@ -198,6 +206,7 @@ mod tests {
             ("strength", counts.max_strength),
             ("power", counts.max_power),
             ("growth", counts.hypertrophy),
+            ("endurance", counts.strength_endurance),
             ("other", counts.other),
         ]
         .into_iter()
@@ -217,6 +226,19 @@ mod tests {
         assert_eq!(slow(6, Some(64), None), ["other"]);
         assert_eq!(slow(14, Some(64), None), ["growth"]);
         assert_eq!(slow(3, Some(79), Some(1.0)), ["other"]);
+    }
+
+    #[test]
+    fn long_hard_sets_also_train_endurance() {
+        let curl = |reps, left| trained(Goal::Bodybuilding, group(reps, None, Some(left)));
+        assert_eq!(curl(14, 2.0), ["growth"]);
+        assert_eq!(curl(15, 2.0), ["growth", "endurance"]);
+        assert_eq!(curl(20, 6.0), ["other"]);
+        // Logged by mistake or for fun, but still limited by speed and technique.
+        assert_eq!(
+            trained(Goal::Competition, group(15, None, Some(1.0))),
+            ["power"]
+        );
     }
 
     #[test]
