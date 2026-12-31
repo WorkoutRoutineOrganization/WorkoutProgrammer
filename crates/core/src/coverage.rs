@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::goal::Goal;
 use crate::intensity::most_reps;
+use crate::mobility::MobilityMinutes;
 
 /// The least weight for a set that trains max strength, as a percentage of the 1RM.
 const MIN_STRENGTH_PERCENT: u8 = 80;
@@ -111,6 +112,8 @@ pub struct Coverage {
     /// The sets for each muscle, where those that it only assists in count as half.
     /// Every muscle is there, also without sets.
     pub muscles: BTreeMap<Muscle, SetCounts>,
+    /// Counted in minutes, and never as sets.
+    pub mobility: MobilityMinutes,
 }
 
 impl Default for Coverage {
@@ -120,6 +123,7 @@ impl Default for Coverage {
             muscles: Muscle::ALL
                 .map(|muscle| (muscle, SetCounts::default()))
                 .into(),
+            mobility: MobilityMinutes::default(),
         }
     }
 }

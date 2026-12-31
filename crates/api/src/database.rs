@@ -9,7 +9,7 @@ use serde::Serialize;
 
 /// The changes that build the database, in order. A database's `user_version`
 /// is the number of them it already has, so only add to the end.
-const MIGRATIONS: [&str; 12] = [
+const MIGRATIONS: [&str; 13] = [
     include_str!("../migrations/001_exercises.sql"),
     include_str!("../migrations/002_programs.sql"),
     include_str!("../migrations/003_goals.sql"),
@@ -22,6 +22,7 @@ const MIGRATIONS: [&str; 12] = [
     include_str!("../migrations/010_settings.sql"),
     include_str!("../migrations/011_program_blocks.sql"),
     include_str!("../migrations/012_cardio_logs.sql"),
+    include_str!("../migrations/013_mobility_logs.sql"),
 ];
 
 /// The most characters in the name of an exercise or a program.

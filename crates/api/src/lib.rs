@@ -6,6 +6,7 @@ mod database;
 mod emerging;
 mod exercises;
 mod logs;
+mod mobility;
 mod one_rep_maxes;
 mod programs;
 mod regular_sets;
@@ -20,7 +21,7 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
-use workout_core::{Program, ProgramRequest, RequestError, generate_program};
+use workout_core::{Position, Program, ProgramRequest, RequestError, generate_program};
 
 pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
 pub use coverage::{ProgramCoverage, WeeksCoverage};
@@ -28,6 +29,7 @@ pub use database::Database;
 pub use emerging::{LiftProgress, LiftWeek, NewWeek, NextWeek, Progress, Suggestion, WeekError};
 pub use exercises::{AddError, Exercise, NewExercise, NewMuscles, SEARCH_LIMIT};
 pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
+pub use mobility::{MobilityLog, NewMobilityLog, PositionDrills, position_drills};
 pub use one_rep_maxes::{EstimatedOneRepMax, NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 pub use regular_sets::{NewRegularSetLog, RegularSetLog};
@@ -72,6 +74,16 @@ pub fn app(database: Database) -> Router {
         )
         .route("/api/regular-sets", get(list_exercise_regular_sets))
         .route("/api/regular-sets/{id}", delete(delete_regular_set_log))
+        .route(
+            "/api/programs/{id}/mobility",
+            get(list_program_mobility).put(log_mobility),
+        )
+        .route("/api/mobility", get(list_position_mobility))
+        .route(
+            "/api/mobility/drills",
+            get(|| async { Json(position_drills()) }),
+        )
+        .route("/api/mobility/{id}", delete(delete_mobility_log))
         .route(
             "/api/one-rep-maxes",
             get(list_one_rep_maxes)
@@ -311,6 +323,52 @@ async fn delete_regular_set_log(
     }
 }
 
+async fn list_program_mobility(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<Vec<MobilityLog>>, ApiError> {
+    let Path(id) = id?;
+    let logs = run_blocking(move || Ok(database.program_mobility(id)?)).await?;
+    Ok(Json(logs))
+}
+
+async fn log_mobility(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    new: Result<Json<NewMobilityLog>, JsonRejection>,
+) -> Result<Json<MobilityLog>, ApiError> {
+    let Path(id) = id?;
+    let Json(new) = new?;
+    let log = run_blocking(move || Ok(database.log_mobility(id, &new)?)).await?;
+    Ok(Json(log))
+}
+
+#[derive(Deserialize)]
+struct PositionQuery {
+    position: Position,
+}
+
+async fn list_position_mobility(
+    State(database): State<Database>,
+    query: Result<Query<PositionQuery>, QueryRejection>,
+) -> Result<Json<Vec<MobilityLog>>, ApiError> {
+    let Query(query) = query?;
+    let logs = run_blocking(move || Ok(database.position_mobility(query.position)?)).await?;
+    Ok(Json(logs))
+}
+
+async fn delete_mobility_log(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_mobility_log(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(LogError::NoLog.into())
+    }
+}
+
 async fn list_one_rep_maxes(
     State(database): State<Database>,
 ) -> Result<Json<Vec<OneRepMax>>, ApiError> {
@@ -499,7 +557,9 @@ impl From<LogError> for ApiError {
         let status = match error {
             LogError::Database(error) => return error.into(),
             LogError::NoProgram => return Self::no_program(),
-            LogError::NoTopSet | LogError::NoRegularSets | LogError::NoLog => StatusCode::NOT_FOUND,
+            LogError::NoTopSet | LogError::NoRegularSets | LogError::NoDrill | LogError::NoLog => {
+                StatusCode::NOT_FOUND
+            }
             LogError::InvalidDate
             | LogError::FutureDate
             | LogError::InvalidWeight
@@ -511,6 +571,8 @@ impl From<LogError> for ApiError {
             | LogError::InvalidDropsets
             | LogError::NoBackoffSets
             | LogError::NotOneCount
+            | LogError::NoDrillWeight
+            | LogError::UnusedDrillWeight
             | LogError::InvalidBackoffSets => StatusCode::UNPROCESSABLE_ENTITY,
         };
         Self {

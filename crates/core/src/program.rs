@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::goal::KnownExercise;
 use crate::intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
+use crate::mobility::{Drill, MobilityPlan, Position, drill};
 use crate::rep_range::RepRange;
 use crate::top_set::{
     MAX_BACKOFF_DROP, MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSetChoice,
     add_top_set, drop_needed, has_top_sets,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Day {
     Monday,
@@ -55,6 +56,9 @@ pub struct ProgramRequest {
     /// For emerging strategies, only the week to repeat.
     pub weeks: Vec<WeekSettings>,
     pub exercises: Vec<ExercisePlan>,
+    /// Each position at most once. They keep the order they were given in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mobility: Vec<MobilityPlan>,
 }
 
 /// How hard a week is and how much work it has.
@@ -125,6 +129,9 @@ pub enum Phase {
 pub struct Workout {
     pub day: Day,
     pub exercises: Vec<PlannedExercise>,
+    /// The mobility drills to do after the exercises. They don't depend on the week.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mobility: Vec<Drill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -156,6 +163,16 @@ pub enum RequestError {
     },
     TopSetWithoutDay {
         exercise: String,
+    },
+    NoMobilityDays {
+        position: Position,
+    },
+    DuplicatePosition {
+        position: Position,
+    },
+    MobilityOnRestDay {
+        position: Position,
+        day: Day,
     },
     InvalidTopSetReps,
     InvalidBackoffSets,
@@ -207,6 +224,16 @@ impl fmt::Display for RequestError {
             Self::TopSetWithoutDay { exercise } => write!(
                 f,
                 "{exercise} has a top set on a day it isn't done. Add the day or remove the top set."
+            ),
+            Self::NoMobilityDays { position } => {
+                write!(f, "Pick at least one day for the {position} mobility.")
+            }
+            Self::DuplicatePosition { position } => {
+                write!(f, "The {position} mobility is listed more than once.")
+            }
+            Self::MobilityOnRestDay { position, day } => write!(
+                f,
+                "The {position} mobility is on {day:?}, which has no exercises. Mobility goes after the exercises of a workout."
             ),
             Self::InvalidBackoffSets => write!(
                 f,
@@ -272,7 +299,7 @@ pub fn generate_program(
         .weeks
         .iter()
         .zip(1..)
-        .map(|(&settings, week)| generate_week(settings, week, &request.exercises, known_exercises))
+        .map(|(&settings, week)| generate_week(settings, week, request, known_exercises))
         .collect::<Result<Vec<_>, _>>()?;
     let block = match request.method {
         Method::PlannedWeeks => None,
@@ -300,7 +327,7 @@ pub fn generate_easier_week(
         intensity: Intensity::Light,
         volume: Volume::Low,
     };
-    let mut week = generate_week(light, 1, &request.exercises, known_exercises)?;
+    let mut week = generate_week(light, 1, request, known_exercises)?;
     // Both weeks have the same workouts and exercises, in the same order.
     let hard_workouts = program.weeks.iter().take(1).flat_map(|week| &week.workouts);
     for (workout, hard) in week.workouts.iter_mut().zip(hard_workouts) {
@@ -318,17 +345,14 @@ pub fn generate_easier_week(
 fn generate_week(
     settings: WeekSettings,
     week: usize,
-    exercises: &[ExercisePlan],
+    request: &ProgramRequest,
     known_exercises: &HashMap<String, KnownExercise>,
 ) -> Result<Week, RequestError> {
-    let training_days: BTreeSet<Day> = exercises
-        .iter()
-        .flat_map(|exercise| exercise.days.iter().copied())
-        .collect();
-    let workouts = training_days
+    let workouts = training_days(&request.exercises)
         .into_iter()
         .map(|day| {
-            let exercises = exercises
+            let exercises = request
+                .exercises
                 .iter()
                 .filter(|exercise| exercise.days.contains(&day))
                 .map(|exercise| {
@@ -367,7 +391,17 @@ fn generate_week(
                     })
                 })
                 .collect::<Result<_, _>>()?;
-            Ok(Workout { day, exercises })
+            let mobility = request
+                .mobility
+                .iter()
+                .filter(|plan| plan.days.contains(&day))
+                .map(|plan| drill(plan.position, plan.step))
+                .collect();
+            Ok(Workout {
+                day,
+                exercises,
+                mobility,
+            })
         })
         .collect::<Result<_, _>>()?;
     Ok(Week {
@@ -375,6 +409,13 @@ fn generate_week(
         block: None,
         workouts,
     })
+}
+
+fn training_days(exercises: &[ExercisePlan]) -> BTreeSet<Day> {
+    exercises
+        .iter()
+        .flat_map(|exercise| exercise.days.iter().copied())
+        .collect()
 }
 
 fn validate(
@@ -418,6 +459,7 @@ fn validate(
         }
         validate_reps(name, exercise.reps, rep_range)?;
     }
+    validate_mobility(request)?;
     if request.method == Method::EmergingStrategies {
         let [WeekSettings { intensity, volume }] = request.weeks[..] else {
             return Err(RequestError::NotOneWeek);
@@ -425,6 +467,25 @@ fn validate(
         let is_followed = |exercise: &ExercisePlan| !exercise.top_sets.is_empty();
         if !has_top_sets(intensity, volume) || !request.exercises.iter().any(is_followed) {
             return Err(RequestError::NothingToFollow);
+        }
+    }
+    Ok(())
+}
+
+/// Checks that each position is planned once, and only on days with exercises.
+fn validate_mobility(request: &ProgramRequest) -> Result<(), RequestError> {
+    let training_days = training_days(&request.exercises);
+    let mut seen = HashSet::new();
+    for plan in &request.mobility {
+        let position = plan.position;
+        if plan.days.is_empty() {
+            return Err(RequestError::NoMobilityDays { position });
+        }
+        if !seen.insert(position) {
+            return Err(RequestError::DuplicatePosition { position });
+        }
+        if let Some(&day) = plan.days.difference(&training_days).next() {
+            return Err(RequestError::MobilityOnRestDay { position, day });
         }
     }
     Ok(())
@@ -490,6 +551,7 @@ fn validate_top_set(
 mod tests {
     use super::*;
     use crate::goal::Goal;
+    use crate::mobility::Step;
 
     const MODERATE: WeekSettings = WeekSettings {
         intensity: Intensity::Moderate,
@@ -520,6 +582,7 @@ mod tests {
                     top_sets: BTreeMap::new(),
                 })
                 .collect(),
+            mobility: Vec::new(),
         }
     }
 
@@ -528,6 +591,64 @@ mod tests {
             reps,
             ..TopSetChoice::default()
         }
+    }
+
+    fn mobility(position: Position, days: &[Day]) -> MobilityPlan {
+        MobilityPlan {
+            position,
+            step: Step::Assisted,
+            days: days.iter().copied().collect(),
+        }
+    }
+
+    #[test]
+    fn mobility_follows_the_exercises_on_its_days() {
+        let mut request = request(&[("Squat", &[Day::Monday, Day::Friday])]);
+        request.mobility = vec![
+            mobility(Position::Overhead, &[Day::Friday]),
+            mobility(Position::Ankles, &[Day::Monday, Day::Friday]),
+        ];
+        let positions = |week: &Week| -> Vec<Vec<Position>> {
+            let of = |workout: &Workout| workout.mobility.iter().map(|d| d.position).collect();
+            week.workouts.iter().map(of).collect()
+        };
+        let expected = [
+            vec![Position::Ankles],
+            vec![Position::Overhead, Position::Ankles],
+        ];
+
+        let program = generate_program(&request, &HashMap::new()).unwrap();
+        assert_eq!(positions(&program.weeks[0]), expected);
+        // Easier weeks have less lifting, but the same mobility.
+        let easier = generate_easier_week(&request, &HashMap::new()).unwrap();
+        assert_eq!(positions(&easier), expected);
+    }
+
+    #[test]
+    fn refuses_mobility_that_does_not_fit() {
+        let refusal = |mobility: Vec<MobilityPlan>| {
+            let request = ProgramRequest {
+                mobility,
+                ..request(&[("Squat", &[Day::Monday])])
+            };
+            generate_program(&request, &HashMap::new()).unwrap_err()
+        };
+        let position = Position::Ankles;
+        assert_eq!(
+            refusal(vec![mobility(position, &[])]),
+            RequestError::NoMobilityDays { position }
+        );
+        assert_eq!(
+            refusal(vec![mobility(position, &[Day::Monday, Day::Sunday])]),
+            RequestError::MobilityOnRestDay {
+                position,
+                day: Day::Sunday
+            }
+        );
+        assert_eq!(
+            refusal(vec![mobility(position, &[Day::Monday]); 2]),
+            RequestError::DuplicatePosition { position }
+        );
     }
 
     #[test]

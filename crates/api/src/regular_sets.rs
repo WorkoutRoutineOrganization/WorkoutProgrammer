@@ -8,8 +8,8 @@ use workout_core::Day;
 
 use crate::database::{Database, clean_name, lookup_name};
 use crate::logs::{
-    LogError, MAX_SETS, MAX_WEIGHT_KG, check_date, check_reps, check_rpe, day_name,
-    planned_exercise, planned_sets, read_day,
+    LogError, MAX_SETS, MAX_WEIGHT_KG, check_date, check_reps, check_rpe, json_name,
+    planned_exercise, planned_sets, read_name,
 };
 
 /// All sets that were done of one exercise in a workout. It replaces an earlier log of
@@ -99,7 +99,7 @@ impl Database {
             params![
                 program_id,
                 new.week as i64,
-                day_name(new.day)?,
+                json_name(new.day)?,
                 clean_name(&new.exercise),
                 lookup_name(&new.exercise),
                 new.performed_on,
@@ -151,7 +151,7 @@ fn read_log(row: &Row<'_>) -> rusqlite::Result<RegularSetLog> {
         program_id: row.get(1)?,
         program_name: row.get(2)?,
         week: row.get::<_, i64>(3)? as usize,
-        day: read_day(row, 4)?,
+        day: read_name(row, 4)?,
         exercise: row.get(5)?,
         performed_on: row.get(6)?,
         weight_kg: row.get(7)?,

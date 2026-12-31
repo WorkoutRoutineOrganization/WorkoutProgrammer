@@ -158,6 +158,30 @@ Known limits:
 - **Weeks count by their number, not their date.** A break between two weeks isn't noticed.
 - **The app doesn't learn your time to peak yet.** That needs several finished blocks.
 
+## Mobility
+A program can have mobility drills after the exercises of chosen workouts. They are planned by position, which is a joint moving in one direction, because a muscle alone doesn't say what to train. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
+
+| Position | Muscles | Assisted | Bodyweight | Loaded |
+|---|---|---|---|---|
+| Ankles | Calves | Knee-to-wall lunge, holding a rack | Knee-to-wall lunge | Weighted knee-to-wall lunge |
+| Deep squat | Glutes, adductors | Squat hold, holding a rack | Squat hold | Goblet squat hold |
+| Hips apart | Adductors | Side lunge, hands on a bench | Cossack squat hold | Goblet Cossack squat, slow |
+| Front of the hips | Quads | Half-kneeling stretch, holding a bench | The same, back foot on a bench | Split squat, back foot on a bench, slow |
+| Hamstrings | Hamstrings | Lying leg raise with a strap | Standing forward fold | Straight-leg deadlift, slow |
+| Overhead | Lats, chest | Bar hang, feet on the floor | Dead hang | Light pullover, slow |
+
+- **Holds are 2 × 60 seconds and slow drills 3 × 8 reps of about 4 seconds.** Drills that work one side at a time have this for each side. The week's intensity and volume don't change it, and easier weeks keep it.
+- **They come after the exercises**, and only on days that have some. More than 60 seconds of static stretching for a muscle right before lifting cost [about 4 to 7.5%](https://pmc.ncbi.nlm.nih.gov/articles/PMC6895680/) of strength and power.
+- **They are counted in minutes for each position and muscle, never as sets.** Only one side counts.
+- **A finished drill gets one log**, with the number of sets, and the weight if it is loaded. It doesn't count toward finishing a week in emerging strategies, or toward any 1RM.
+
+Known limits:
+
+- **You may not need it.** Strength training improves range of motion [about as much as stretching](https://pmc.ncbi.nlm.nih.gov/articles/PMC9935664). Lifts that already train a position aren't counted yet.
+- **Loaded isn't proven to add more range.** In [an 8-week trial](https://pmc.ncbi.nlm.nih.gov/articles/PMC11212372/) of 18 people, slow straight-leg deadlifts and static stretching gained about the same. Only the deadlifts clearly added strength.
+- **The dose is a compromise.** In [a review of 189 studies](https://fisiologiadelejercicio.com/wp-content/uploads/2024/12/Optimising-the-Dose-of-Static-Stretching-to-Improve-Flexibility.pdf), gains leveled off at about 10 minutes a week for a muscle. Three days of holds give 6. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC10980866) found no link with the total time.
+- **The drills and their order are a coaching convention.** The app doesn't suggest when to go on to the next one yet.
+
 ## Saved programs
 A program is saved under a name, and saved programs can be opened again from the page. There are no accounts, so everyone using the same database sees the same programs. Two programs can't have the same name. An open program can be renamed or deleted, and deleting can't be undone. Its logged sets are kept.
 
@@ -278,6 +302,14 @@ A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and 
 
 Add `"method": "emerging_strategies"` for [emerging strategies](#emerging-strategies), with only the week to repeat in `weeks`. Its weeks in the response also have a `block`, with its `number` and the `phase`, which is `development` or `easier`. Without a `method`, all weeks are planned in advance.
 
+Add `mobility` for [drills after the exercises](#mobility). `position` is `ankles`, `deep_squat`, `hips_apart`, `hips_front`, `hamstrings` or `overhead`, and can be used once. `step` is `assisted`, `bodyweight` or `loaded`. The `days` must have exercises.
+
+```json
+"mobility": [{ "position": "ankles", "step": "assisted", "days": ["monday", "friday"] }]
+```
+
+Workouts in the response then have their own `mobility`, a list of drills with a `name`, a `cue` that says how to do it, `sets`, `reps`, `seconds_per_set` and `per_side`. `reps` is `null` for a hold. `GET /api/mobility/drills` lists every position with its muscles and drills.
+
 The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
@@ -319,6 +351,8 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
 
 `POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
+
+Each week also has its `mobility`, with the minutes for each of the `positions` and `muscles`.
 
 `GET /api/programs/{id}/coverage` returns the same for a saved program, as `planned` and as `done`, which has only the logged sets.
 
@@ -365,6 +399,14 @@ After a heavy top set, send `backoff_sets_done` instead. A request has one of th
 ```
 
 The response adds the `planned_sets`, the log's `id`, and the `program_id` and `program_name`. `GET /api/programs/{id}/regular-sets` lists a program's logs, and `GET /api/regular-sets?exercise=snatch` lists an exercise's logs from every program, newest first. `DELETE /api/regular-sets/{id}` deletes one.
+
+`PUT /api/programs/{id}/mobility` logs one of a saved program's mobility drills, or replaces its log. Loaded drills also need a `weight_kg`, and others can't have one.
+
+```json
+{ "week": 1, "day": "monday", "position": "ankles", "performed_on": "2026-12-21", "sets_done": 2 }
+```
+
+The response adds what was planned: the `step`, `name`, `planned_sets` and `seconds_per_set`. `GET /api/programs/{id}/mobility` lists a program's logs, and `GET /api/mobility?position=ankles` lists a position's logs from every program, newest first. `DELETE /api/mobility/{id}` deletes one.
 
 `PUT /api/one-rep-maxes` saves an exercise's 1RM, or replaces it. The weight must be more than 0 and at most 1000 kg.
 
