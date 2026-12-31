@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list, saved programs, logged sets, 1RMs and settings are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs, logged sets, cardio sessions, 1RMs and settings are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -206,6 +206,19 @@ Known limits:
 - **A tested 1RM isn't exact.** In [a review of repeated tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), results typically varied by 4.2% (the median coefficient of variation). The weights are a guide, and the RPE decides the real one for top sets.
 - **Each exercise needs its own.** A front squat doesn't use the back squat's 1RM, and pulls don't use the snatch's or clean's.
 
+## Cardio
+Cardio sessions can be logged with their date, activity, minutes and effort. Distance and average heart rate are optional. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
+
+Effort is `easy` if the user could still talk, and `hard` if they could only say a few words at a time. Talking is [a valid guide to intensity](https://link.springer.com/article/10.1007/s40279-022-01690-3), and needs no heart rate monitor. RPE isn't used, because here it means reps left.
+
+Sessions don't belong to a program, and don't change any sets, estimated 1RMs or what a program covers.
+
+Known limits:
+
+- **A session has one effort.** Intervals with easy breaks count as hard for all of their minutes, unless the parts are logged as separate sessions.
+- **Sessions can't be changed**, only deleted and logged again.
+- **Activities are matched by name.** "Running" and "Run" are different ones.
+
 ## The smallest weight step
 The smallest step between two weights that can be loaded is saved as a setting: 0.5, 1, 1.25, 2, 2.5 or 5 kg. On a barbell it is twice the smallest plate, so 2.5 kg with 1.25 kg plates. An app rounds the weights it works out to the nearest step. Logged weights and 1RMs aren't rounded. It starts at 0.5 kg.
 
@@ -368,3 +381,18 @@ The response adds the `updated_at` time in UTC. `GET /api/one-rep-maxes` lists a
 ```json
 { "weight_increment_kg": 2.5 }
 ```
+
+`POST /api/cardio` logs a cardio session. `effort` is `easy` or `hard`. `minutes` are from 1 to 1440. `distance_km` and `average_heart_rate` can be left out.
+
+```json
+{
+  "performed_on": "2026-12-21",
+  "activity": "Rowing",
+  "minutes": 30,
+  "effort": "easy",
+  "distance_km": 6.5,
+  "average_heart_rate": 135
+}
+```
+
+The response adds the session's `id`. `GET /api/cardio` lists all sessions, newest first, and `DELETE /api/cardio/{id}` deletes one.
