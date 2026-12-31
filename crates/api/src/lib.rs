@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Position, Program, ProgramRequest, RequestError, generate_program};
 
-pub use adherence::{Adherence, LiftAdherence};
+pub use adherence::{Adherence, LiftAdherence, OffTarget, WorkDone};
 pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
 pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;

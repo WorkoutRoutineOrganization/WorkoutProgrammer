@@ -3,8 +3,6 @@
 //! Sets without a planned percentage, which only go by the reps left, aren't included.
 //! Their reps aren't exact either, and INOL underrates light sets close to failure.
 
-use std::collections::HashMap;
-
 use serde::Serialize;
 use serde_json::Value;
 use workout_core::{Day, Heaviness, dropset_reps};
@@ -83,11 +81,7 @@ impl Database {
     ) -> rusqlite::Result<Vec<Vec<LiftHeaviness>>> {
         // A planned 80% can round down to a weight just below it.
         let rounding = self.settings()?.weight_increment_kg / 2.0;
-        let maxes: HashMap<String, f64> = self
-            .one_rep_maxes()?
-            .into_iter()
-            .map(|max| (lookup_name(&max.exercise), max.weight_kg))
-            .collect();
+        let maxes = self.one_rep_maxes_by_name()?;
         Ok(heaviness(program, |week, day, exercise| {
             let Some(log) = logs.find(week, day, exercise) else {
                 return Vec::new();

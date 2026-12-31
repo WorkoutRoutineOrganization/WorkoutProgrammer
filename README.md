@@ -308,6 +308,17 @@ For a saved program, the API compares the logs with the plan:
 
 If the difference keeps rising while the weight follows the plan, that hints at fatigue or a 1RM that is set too high. This is a reading of how RPE works and not a tested rule.
 
+### When the RPE is consistently off
+A lift is consistently off target when its last three logged RPEs that have a target are all at least 1 too high, or all at least 1 too low. Smaller or single differences happen by chance: people expect [about 1 rep fewer](https://sportrxiv.org/index.php/server/preprint/view/67) than they can really do. The rule itself is this project's choice.
+
+It can mean two things: the weight is wrong for the lifter, or the lifter's ratings are. The API also compares the weight and reps of the top sets with the plan, because someone who lifts more than planned should first follow the plan. It never changes a weight or a 1RM by itself.
+
+To find out which one it is, an app can suggest an anchor set: guess the reps left, then do as many as possible and count. `is_fast` marks competition and max power lifts, where going to failure tests technique more than strength.
+
+- **Whether anchor sets make ratings better isn't settled.** [Nine trained men](https://pubmed.ncbi.nlm.nih.gov/37436724/) who took a bench press set to failure in every session for six weeks didn't clearly improve. [Another small study](https://digitalcommons.wku.edu/ijesab/vol11/iss11/76) with nine men found that practice helped. An anchor set still shows how far off a rating is now.
+- **A coach's opinion is only a second one.** [259 coaches](https://pmc.ncbi.nlm.nih.gov/articles/PMC9588140/) who watched videos of squats and curls were off by 1.2 reps on average near the end of a set, and by 4.8 early in it.
+- **Bar speed isn't used.** In [a study of the squat](https://pmc.ncbi.nlm.nih.gov/articles/PMC10901726/), it predicted the reps left with an error under 2, but only with a profile for each person and a sensor on the bar. It did worst with the lightest weights, so it helps least in long sets.
+
 Known limits:
 
 - **Skipped and not written down look the same.** Sets without a log are given separately.
@@ -430,6 +441,12 @@ Each week also has its `mobility`, with the minutes for each of the `positions` 
 ```
 
 `rpe_difference` is the average of `rpe_count` logged RPEs, or `null` without any.
+
+`off_target` lists the lifts that are [consistently off](#when-the-rpe-is-consistently-off). `work` is how the top sets compared with the plan: `less`, `as_planned`, `more`, or `null` if that isn't known, such as without a 1RM.
+
+```json
+{ "exercise": "Back squat", "rpe_difference": 1.2, "workouts": 3, "work": "as_planned", "is_fast": false }
+```
 
 `PUT /api/programs/{id}/top-sets` logs one of a saved program's top sets, or replaces its log. `week` counts from 1, and `performed_on` is the date where the user is.
 
