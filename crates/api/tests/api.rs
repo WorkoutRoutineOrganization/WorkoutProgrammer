@@ -1131,3 +1131,25 @@ async fn muscles_can_be_added_and_changed() {
         assert_eq!(status, expected);
     }
 }
+
+#[tokio::test]
+async fn the_smallest_weight_step_can_be_chosen() {
+    let path = "/api/settings";
+    let app = new_app();
+    let with = |step: Value| json!({ "weight_increment_kg": step });
+    assert_eq!(
+        get(app.clone(), path).await,
+        (StatusCode::OK, with(json!(0.5)))
+    );
+
+    for step in [2.5, 1.25, 5.0] {
+        let changed = send_json(app.clone(), Method::PATCH, path, with(json!(step))).await;
+        assert_eq!(changed, (StatusCode::OK, with(json!(step))));
+    }
+    for step in [json!(0), json!(-2.5), json!(3), json!(null)] {
+        let (status, body) = send_json(app.clone(), Method::PATCH, path, with(step)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body["error"].is_string());
+    }
+    assert_eq!(get(app, path).await.1, with(json!(5.0)));
+}

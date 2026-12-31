@@ -12,7 +12,7 @@ cargo run
 
 Then open http://localhost:3000. Set the `PORT` environment variable to use another port.
 
-The exercise list, saved programs, logged sets and 1RMs are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
+The exercise list, saved programs, logged sets, 1RMs and settings are kept in a SQLite file, `workouts.db`, created in the current folder on the first run. Set `DATABASE_PATH` to keep it elsewhere.
 
 Run the tests with `cargo test --workspace`.
 
@@ -169,6 +169,11 @@ Known limits:
 - **A tested 1RM isn't exact.** In [a review of repeated tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), results typically varied by 4.2% (the median coefficient of variation). The weights are a guide, and the RPE decides the real one for top sets.
 - **Each exercise needs its own.** A front squat doesn't use the back squat's 1RM, and pulls don't use the snatch's or clean's.
 
+## The smallest weight step
+The smallest step between two weights that can be loaded is saved as a setting: 0.5, 1, 1.25, 2, 2.5 or 5 kg. On a barbell it is twice the smallest plate, so 2.5 kg with 1.25 kg plates. An app rounds the weights it works out to the nearest step. Logged weights and 1RMs aren't rounded. It starts at 0.5 kg.
+
+It is one setting for every exercise, so dumbbells or machines with other steps than the barbell need rounding by hand.
+
 ## Layout
 - `crates/core`: the generator, with no web code
 - `crates/api`: the HTTP API and the database, which also serves the page
@@ -306,3 +311,9 @@ The response adds the `planned_sets`, the log's `id`, and the `program_id` and `
 ```
 
 The response adds the `updated_at` time in UTC. `GET /api/one-rep-maxes` lists all of them by name, and `DELETE /api/one-rep-maxes?exercise=back squat` deletes one.
+
+`GET /api/settings` returns the settings, and `PATCH /api/settings` changes them. `weight_increment_kg` must be 0.5, 1, 1.25, 2, 2.5 or 5.
+
+```json
+{ "weight_increment_kg": 2.5 }
+```

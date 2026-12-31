@@ -7,6 +7,7 @@ mod logs;
 mod one_rep_maxes;
 mod programs;
 mod regular_sets;
+mod settings;
 mod top_sets;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
@@ -26,6 +27,7 @@ pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
 pub use one_rep_maxes::{NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 pub use regular_sets::{NewRegularSetLog, RegularSetLog};
+pub use settings::{Settings, SettingsChange, SettingsError, WEIGHT_INCREMENTS_KG};
 pub use top_sets::{NewTopSetLog, SetsDone, TopSetLog};
 
 const PAGE: &str = include_str!("../../../frontend/index.html");
@@ -69,6 +71,7 @@ pub fn app(database: Database) -> Router {
                 .put(set_one_rep_max)
                 .delete(delete_one_rep_max),
         )
+        .route("/api/settings", get(get_settings).patch(change_settings))
         .with_state(database)
 }
 
@@ -295,6 +298,20 @@ async fn delete_one_rep_max(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn get_settings(State(database): State<Database>) -> Result<Json<Settings>, ApiError> {
+    let settings = run_blocking(move || Ok(database.settings()?)).await?;
+    Ok(Json(settings))
+}
+
+async fn change_settings(
+    State(database): State<Database>,
+    change: Result<Json<SettingsChange>, JsonRejection>,
+) -> Result<Json<Settings>, ApiError> {
+    let Json(change) = change?;
+    let settings = run_blocking(move || Ok(database.change_settings(&change)?)).await?;
+    Ok(Json(settings))
+}
+
 #[derive(Deserialize)]
 struct SearchQuery {
     #[serde(default)]
@@ -438,6 +455,18 @@ impl From<OneRepMaxError> for ApiError {
             OneRepMaxError::BlankName
             | OneRepMaxError::LongName
             | OneRepMaxError::InvalidWeight => Self {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                message: error.to_string(),
+            },
+        }
+    }
+}
+
+impl From<SettingsError> for ApiError {
+    fn from(error: SettingsError) -> Self {
+        match error {
+            SettingsError::Database(error) => error.into(),
+            SettingsError::InvalidIncrement => Self {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
                 message: error.to_string(),
             },
