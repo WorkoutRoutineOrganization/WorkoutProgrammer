@@ -108,8 +108,11 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
 /// within it.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
-/// fewer backoff sets, but at least one. A volume top set replaces `work` with
-/// [`volume_sets`] instead. A chosen number of backoff sets is used as it is.
+/// fewer backoff sets, but at least one. Backoff singles in Heavy+ weeks with low volume
+/// are the exception. Their total is only 4 reps, so all of the sets in `work` stay.
+///
+/// A volume top set replaces `work` with [`volume_sets`] instead. A chosen number of
+/// backoff sets is used as it is.
 pub(crate) fn add_top_set(
     work: Prescription,
     intensity: Intensity,
@@ -140,7 +143,12 @@ pub(crate) fn add_top_set(
         .or(work.flexible_reps.map(RepRange::min))
         .unwrap_or(1);
     let total_reps = u16::from(work.sets) * u16::from(backoff_reps);
-    let usual_sets = total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps);
+    let is_short_week = (intensity, volume) == (Intensity::HeavyPlus, Volume::Low);
+    let usual_sets = if is_short_week && backoff_reps == 1 {
+        u16::from(work.sets)
+    } else {
+        total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps)
+    };
     let sets = choice.backoff_sets.unwrap_or(usual_sets.max(1) as u8);
 
     Prescription {
@@ -321,6 +329,14 @@ mod tests {
         assert_eq!(sets(Intensity::Heavy, Volume::Low), [4, 4, 3, 3, 2]);
         assert_eq!(sets(Intensity::Heavy, Volume::Medium), [4, 4, 4, 3, 3]);
         assert_eq!(sets(Intensity::Moderate, Volume::High), [5, 5, 5, 5, 4]);
+    }
+
+    #[test]
+    fn low_volume_heavy_plus_weeks_keep_all_singles() {
+        for reps in [None, Some(1), Some(3), Some(5)] {
+            let work = with_top_set(Intensity::HeavyPlus, Volume::Low, None, reps);
+            assert_eq!((work.sets, work.reps), (4, Some(1)), "{reps:?}");
+        }
     }
 
     #[test]
