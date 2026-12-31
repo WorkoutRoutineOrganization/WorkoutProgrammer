@@ -1464,3 +1464,53 @@ async fn explains_why_cardio_was_not_logged() {
     let (_, logs) = get(app, "/api/cardio").await;
     assert_eq!(logs, json!([]));
 }
+
+#[tokio::test]
+async fn endurance_days_are_saved_and_counted() {
+    let app = new_app();
+    let settings = json!({
+        "weeks": [{ "intensity": "heavy", "volume": "medium" }],
+        "exercises": [{
+            "name": "Leg press",
+            "days": ["monday", "friday"],
+            "endurance_days": ["friday"],
+        }],
+    });
+    let new = json!({ "name": "Long sets", "settings": settings });
+    let (status, saved) = post(app.clone(), "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        saved["settings"]["exercises"][0]["endurance_days"],
+        json!(["friday"])
+    );
+    let workouts = &saved["program"]["weeks"][0]["workouts"];
+    assert_eq!(workouts[0]["exercises"][0]["is_endurance"], Value::Null);
+    let friday = &workouts[1]["exercises"][0];
+    assert_eq!(friday["is_endurance"], true);
+    assert_eq!(friday["flexible_reps"], json!({ "min": 15, "max": 20 }));
+
+    // Monday is planned at 8 reps, but was done with more.
+    let log = json!({
+        "week": 1,
+        "day": "monday",
+        "exercise": "Leg press",
+        "performed_on": "2026-12-21",
+        "weight_kg": 120,
+        "sets_done": 2,
+        "reps": 16,
+    });
+    let path = format!("/api/programs/{}", saved["id"]);
+    let (status, _) = send_json(
+        app.clone(),
+        Method::PUT,
+        &format!("{path}/regular-sets"),
+        log,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(app, &format!("{path}/coverage")).await;
+    let quads = |kind: &str| body[kind]["weeks"][0]["muscles"]["quads"].clone();
+    assert_eq!(quads("planned")["strength_endurance"], 3.0);
+    assert_eq!(quads("planned")["hypertrophy"], 6.0);
+    assert_eq!(quads("done")["strength_endurance"], 2.0);
+}

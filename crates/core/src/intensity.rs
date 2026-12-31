@@ -283,6 +283,28 @@ fn competition_sets(volume: Volume) -> u8 {
     }
 }
 
+/// The fewest reps in a set that trains strength endurance.
+pub(crate) const MIN_ENDURANCE_REPS: u8 = 15;
+
+/// The most reps in strength endurance sets of an exercise that isn't in the list.
+const USUAL_MAX_ENDURANCE_REPS: u8 = 20;
+
+/// The reps for strength endurance sets of an exercise with these suggested reps, or
+/// `None` if they are too few.
+pub(crate) fn endurance_reps(suggested: Option<RepRange>) -> Option<RepRange> {
+    let (min, max) = suggested.map_or((1, USUAL_MAX_ENDURANCE_REPS), |range| {
+        (range.min(), range.max())
+    });
+    RepRange::new(min.max(MIN_ENDURANCE_REPS), max).ok()
+}
+
+/// Chooses strength endurance sets, which are long and leave few reps in reserve. As
+/// the curves don't reach that many reps, they have no percentage, and only the volume
+/// changes them from week to week.
+pub(crate) fn prescribe_endurance(volume: Volume, reps: RepRange) -> Prescription {
+    by_effort(volume, reps)
+}
+
 /// Work where any reps in the range will do. Volume sets the number of sets, and
 /// how many is this project's choice.
 fn by_effort(volume: Volume, reps: RepRange) -> Prescription {
