@@ -108,8 +108,9 @@ fn usual_reps(intensity: Intensity, volume: Volume) -> Option<u8> {
 /// within it.
 ///
 /// The top set's reps count toward the exercise's total, so longer top sets leave
-/// fewer backoff sets, but at least one. Backoff singles in Heavy+ weeks with low volume
-/// are the exception. Their total is only 4 reps, so all of the sets in `work` stay.
+/// fewer backoff sets, but at least one. Heavy+ weeks are the exception, because their
+/// totals are too small for that. Every top set there counts as a single, and backoff
+/// singles with low volume all stay.
 ///
 /// A volume top set replaces `work` with [`volume_sets`] instead. A chosen number of
 /// backoff sets is used as it is.
@@ -147,7 +148,12 @@ pub(crate) fn add_top_set(
     let usual_sets = if is_short_week && backoff_reps == 1 {
         u16::from(work.sets)
     } else {
-        total_reps.saturating_sub(u16::from(reps)) / u16::from(backoff_reps)
+        let counted_reps = if intensity == Intensity::HeavyPlus {
+            1
+        } else {
+            u16::from(reps)
+        };
+        total_reps.saturating_sub(counted_reps) / u16::from(backoff_reps)
     };
     let sets = choice.backoff_sets.unwrap_or(usual_sets.max(1) as u8);
 
@@ -238,6 +244,8 @@ fn backoff_percent(work: &Prescription) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::iter::once;
+
     use super::*;
     use crate::goal::{Goal, KnownExercise};
     use crate::intensity::prescribe;
@@ -332,10 +340,13 @@ mod tests {
     }
 
     #[test]
-    fn low_volume_heavy_plus_weeks_keep_all_singles() {
-        for reps in [None, Some(1), Some(3), Some(5)] {
-            let work = with_top_set(Intensity::HeavyPlus, Volume::Low, None, reps);
-            assert_eq!((work.sets, work.reps), (4, Some(1)), "{reps:?}");
+    fn heavy_plus_weeks_keep_their_backoff_sets_after_any_top_set() {
+        for reps in once(None).chain((1..=MAX_HEAVY_REPS).map(Some)) {
+            let sets = VOLUMES.map(|volume| {
+                let work = with_top_set(Intensity::HeavyPlus, volume, None, reps);
+                (work.sets, work.reps.unwrap())
+            });
+            assert_eq!(sets, [(4, 1), (3, 2), (4, 2)], "{reps:?}");
         }
     }
 

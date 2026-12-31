@@ -349,11 +349,6 @@ fn top_sets_by_volume(intensity: Intensity, reps: u8) -> impl Iterator<Item = [C
     })
 }
 
-/// Top sets that don't get more reps with more volume. The next test is about them.
-fn is_out_of_order(intensity: Intensity, reps: u8) -> bool {
-    intensity == Intensity::HeavyPlus && (3..=5).contains(&reps)
-}
-
 #[test]
 fn more_volume_means_more_reps() {
     for intensity in Intensity::ALL {
@@ -362,20 +357,10 @@ fn more_volume_means_more_reps() {
                 &VOLUMES.map(|volume| regular(WeekSettings { intensity, volume }, Some(goal))),
             );
         }
-        for reps in (1..=12).filter(|&reps| !is_out_of_order(intensity, reps)) {
+        for reps in 1..=12 {
             for cases in top_sets_by_volume(intensity, reps) {
                 assert_rising(&cases);
             }
-        }
-    }
-}
-
-#[test]
-#[ignore = "fails, because low volume always has 4 backoff singles. The project's owner has to choose the rule for medium and high volume"]
-fn more_volume_means_more_reps_after_long_top_sets_in_heavy_plus_weeks() {
-    for reps in 3..=5 {
-        for cases in top_sets_by_volume(Intensity::HeavyPlus, reps) {
-            assert_rising(&cases);
         }
     }
 }

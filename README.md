@@ -16,7 +16,7 @@ The exercise list, saved programs, logged sets, cardio sessions, 1RMs and settin
 
 Run the tests with `cargo test --workspace`.
 
-Two of the test files check the training itself against published guidelines, with a source for each limit: [one](crates/core/tests/intensity_sanity.rs) for the weight, sets and reps of each exercise, and [one](crates/api/tests/volume_sanity.rs) for the volume of whole weeks in three typical programs. One check is known to fail and is skipped. See it with `cargo test -p workout-core --test intensity_sanity -- --ignored`.
+Two of the test files check the training itself against published guidelines, with a source for each limit: [one](crates/core/tests/intensity_sanity.rs) for the weight, sets and reps of each exercise, and [one](crates/api/tests/volume_sanity.rs) for the volume of whole weeks in three typical programs.
 
 ## How a week is chosen
 Each week depends only on its own settings, so two weeks with the same intensity and volume are identical. A program can have up to 52 weeks.
@@ -87,7 +87,7 @@ Light and Max weeks have no top set even when an exercise's reps are chosen. Its
 
 - **Every top set aims for RPE 8**, which means two reps left. The weight should be adjusted on the day to match that. The percentage is only a guide, and is the Max curve's value for two more reps than the set has.
 - **Backoff sets are a percentage lighter than the top set**, so they follow what was actually lifted that day. The week sets the size of the drop: it is what takes the guide weight down to the week's usual percentage, and at least 5%. In a heavy, medium-volume week it is 10%, from 93% to 84%.
-- **The top set's reps count toward the exercise's total**, so longer top sets leave fewer backoff sets, but always at least one. Instead of 5 × 3, a heavy, medium-volume week has 4 × 3 after a single, and 3 × 3 after a five. Backoff singles in a Heavy+ week with low volume are the exception: there are always 4, because the week has only 4 reps in total. After a top set of 3 to 5, it can therefore have as many reps as a week with more volume.
+- **The top set's reps count toward the exercise's total**, so longer top sets leave fewer backoff sets, but always at least one. Instead of 5 × 3, a heavy, medium-volume week has 4 × 3 after a single, and 3 × 3 after a five. Heavy+ weeks are the exception, because they have so few reps. After any top set, they have 4 × 1, 3 × 2 or 4 × 2 for low, medium and high volume.
 - **Long backoff sets without an exact rep count** get a drop too, from the Max curve at the middle of their range with two reps left. For a squat after a top set of five, 8–12 reps start 12% lighter. The total counts them at the bottom of their range, so any top set replaces one of them. Sets averaging more than 10 reps get no drop.
 - **Top sets stay within the exercise's suggested reps.** Bodybuilding exercises start at 8, so they need a volume top set of at least 8, and can't use auto. Exercises that stop at 5 reps or fewer, such as snatches, can't have a volume top set. The app says so instead of changing the choice.
 - **The number of backoff sets can be chosen for each day**, from 1 to 10. The choice replaces the calculated number, and the total reps then no longer limit it.
