@@ -1465,6 +1465,165 @@ async fn explains_why_cardio_was_not_logged() {
     assert_eq!(logs, json!([]));
 }
 
+/// Saves a program with two weeks of squats and mobility, and returns its path.
+async fn save_with_mobility(app: Router, name: &str) -> String {
+    let settings = json!({
+        "weeks": [
+            { "intensity": "heavy", "volume": "low" },
+            { "intensity": "light", "volume": "low" },
+        ],
+        "exercises": [{ "name": "Back squat", "days": ["monday", "friday"] }],
+        "mobility": [
+            { "position": "ankles", "step": "assisted", "days": ["monday", "friday"] },
+            { "position": "hamstrings", "step": "loaded", "days": ["friday"] },
+        ],
+    });
+    let new = json!({ "name": name, "settings": settings });
+    let (status, saved) = post(app, "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["settings"], settings);
+    format!("/api/programs/{}", saved["id"])
+}
+
+fn mobility_log(changes: Value) -> Value {
+    let mut log = json!({
+        "week": 1, "day": "monday", "position": "ankles",
+        "performed_on": "2026-01-05", "sets_done": 2,
+    });
+    for (key, value) in changes.as_object().unwrap() {
+        log[key] = value.clone();
+    }
+    log
+}
+
+async fn log_mobility(app: Router, program: &str, changes: Value) -> (StatusCode, Value) {
+    let path = format!("{program}/mobility");
+    send_json(app, Method::PUT, &path, mobility_log(changes)).await
+}
+
+#[tokio::test]
+async fn mobility_drills_can_be_ticked_off() {
+    let app = new_app();
+    let program = save_with_mobility(app.clone(), "Base").await;
+    let (_, saved) = get(app.clone(), &program).await;
+    let friday = &saved["program"]["weeks"][0]["workouts"][1]["mobility"];
+    assert_eq!(friday[0]["seconds_per_set"], 60);
+    assert_eq!(friday[0]["reps"], Value::Null);
+    assert_eq!(friday[1]["reps"], 8);
+
+    let (status, first) = log_mobility(app.clone(), &program, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["planned_sets"], 2);
+    assert_eq!(first["step"], "assisted");
+    assert_eq!(first["weight_kg"], Value::Null);
+    let (_, corrected) = log_mobility(app.clone(), &program, json!({ "sets_done": 1 })).await;
+    assert_eq!(corrected["id"], first["id"]);
+    let loaded = json!({
+        "day": "friday", "position": "hamstrings", "sets_done": 3, "weight_kg": 20,
+    });
+    let (status, _) = log_mobility(app.clone(), &program, loaded).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, coverage) = get(app.clone(), &format!("{program}/coverage")).await;
+    let planned = &coverage["planned"]["weeks"][0];
+    assert_eq!(planned["mobility"]["positions"]["ankles"], 4.0);
+    assert_eq!(planned["mobility"]["muscles"]["calves"], 4.0);
+    assert_eq!(planned["mobility"]["positions"]["hamstrings"], 1.6);
+    // Mobility never adds sets.
+    assert_eq!(planned["muscles"]["calves"]["sets"], 0.0);
+    let done = &coverage["done"]["weeks"];
+    assert_eq!(done[0]["mobility"]["positions"]["ankles"], 1.0);
+    assert_eq!(done[0]["mobility"]["muscles"]["hamstrings"], 1.6);
+    assert_eq!(done[1]["mobility"]["positions"]["ankles"], 0.0);
+
+    let (_, logs) = get(app.clone(), &format!("{program}/mobility")).await;
+    assert_eq!(logs.as_array().unwrap().len(), 2);
+
+    // Logs outlive their program, and can be deleted once.
+    delete(app.clone(), &program).await;
+    let (_, logs) = get(app.clone(), "/api/mobility?position=ankles").await;
+    assert_eq!(
+        logs,
+        json!([{
+            "id": first["id"], "program_id": null, "program_name": null,
+            "week": 1, "day": "monday", "position": "ankles", "performed_on": "2026-01-05",
+            "step": "assisted", "name": "Knee-to-wall lunge, holding a rack",
+            "planned_sets": 2, "seconds_per_set": 60, "sets_done": 1, "weight_kg": null,
+        }])
+    );
+    let path = format!("/api/mobility/{}", first["id"]);
+    assert_eq!(delete(app.clone(), &path).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(delete(app, &path).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn explains_why_mobility_was_not_logged() {
+    let app = new_app();
+    let program = save_with_mobility(app.clone(), "Base").await;
+    let friday = |changes: Value| {
+        let mut log = json!({ "day": "friday", "position": "hamstrings" });
+        log.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        log
+    };
+    for (changes, status, part) in [
+        (json!({ "position": "overhead" }), 404, "no such"),
+        (json!({ "day": "tuesday" }), 404, "no such"),
+        (json!({ "week": 3 }), 404, "no such"),
+        (json!({ "sets_done": 0 }), 422, "Sets must"),
+        (json!({ "weight_kg": 5 }), 422, "Only loaded"),
+        (friday(json!({})), 422, "need the weight"),
+        (friday(json!({ "weight_kg": 0 })), 422, "more than 0"),
+        (json!({ "performed_on": "2026-02-30" }), 422, "real one"),
+    ] {
+        let (actual, body) = log_mobility(app.clone(), &program, changes.clone()).await;
+        assert_eq!(actual.as_u16(), status, "{changes}");
+        assert!(body["error"].as_str().unwrap().contains(part), "{body}");
+    }
+    let (status, _) = log_mobility(app, "/api/programs/99", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn lists_three_drills_for_each_position() {
+    let (status, body) = get(new_app(), "/api/mobility/drills").await;
+    assert_eq!(status, StatusCode::OK);
+    let positions = body.as_array().unwrap();
+    assert_eq!(positions.len(), 6);
+    for position in positions {
+        let steps: Vec<_> = position["drills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|drill| &drill["step"])
+            .collect();
+        assert_eq!(steps, ["assisted", "bodyweight", "loaded"]);
+        assert!(!position["muscles"].as_array().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn mobility_does_not_finish_a_week_but_keeps_it() {
+    let app = new_app();
+    let mut settings = emerging_settings();
+    let day = settings["exercises"][0]["days"][0].clone();
+    settings["mobility"] = json!([{ "position": "ankles", "step": "assisted", "days": [day] }]);
+    let new = json!({ "name": "Block", "settings": settings });
+    let (status, saved) = post(app.clone(), "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    let program = format!("/api/programs/{}", saved["id"]);
+    add_week(app.clone(), &program, 1, "easier_week").await;
+
+    let changes = json!({ "week": 2, "day": day });
+    let (status, body) = log_mobility(app.clone(), &program, changes).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let progress = progress(app.clone(), &program).await;
+    assert_eq!(progress["suggestion"], "finish_week");
+    let (status, _) = delete(app, &format!("{program}/weeks/2")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
 #[tokio::test]
 async fn endurance_days_are_saved_and_counted() {
     let app = new_app();

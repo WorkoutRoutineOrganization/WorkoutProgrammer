@@ -15,7 +15,7 @@ use workout_core::{
 };
 
 use crate::database::{Database, invalid_column, lookup_name, to_json};
-use crate::logs::{day_name, round_estimate};
+use crate::logs::{json_name, round_estimate};
 use crate::programs::SavedProgram;
 use crate::top_sets::TopSetLog;
 
@@ -119,7 +119,7 @@ impl fmt::Display for WeekError {
             ),
             Self::NotLastWeek => write!(f, "Only the last week can be removed."),
             Self::FirstWeek => write!(f, "A program needs at least one week."),
-            Self::HasLogs => write!(f, "This week has logged sets, so it can't be removed."),
+            Self::HasLogs => write!(f, "This week has logs, so it can't be removed."),
             Self::Request(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
         }
@@ -282,7 +282,8 @@ impl Database {
         {
             let mut connection = self.connection();
             let transaction = connection.transaction()?;
-            if has_logs(&transaction, id, week, None)? {
+            if has_logs(&transaction, id, week, None)? || has_mobility_logs(&transaction, id, week)?
+            {
                 return Err(WeekError::HasLogs);
             }
             weeks.save(&transaction, id, count)?;
@@ -418,7 +419,21 @@ fn follow_lift(weeks: &Weeks, judged_weeks: usize, logs: &[TopSetLog]) -> LiftPr
     lift
 }
 
-/// Whether a week of a program has any log, on `day` if it is given.
+/// Whether any mobility drill of a week is logged. It isn't a reason to call the week
+/// finished.
+fn has_mobility_logs(
+    connection: &Connection,
+    program_id: i64,
+    week: usize,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM mobility_logs WHERE program_id = ?1 AND week = ?2)",
+        params![program_id, week as i64],
+        |row| row.get(0),
+    )
+}
+
+/// Whether a week of a program has any logged sets, on `day` if it is given.
 fn has_logs(
     connection: &Connection,
     program_id: i64,
@@ -430,7 +445,7 @@ fn has_logs(
                         WHERE program_id = ?1 AND week = ?2 AND day = coalesce(?3, day))
              OR EXISTS (SELECT 1 FROM regular_set_logs
                         WHERE program_id = ?1 AND week = ?2 AND day = coalesce(?3, day))",
-        params![program_id, week as i64, day.map(day_name).transpose()?],
+        params![program_id, week as i64, day.map(json_name).transpose()?],
         |row| row.get(0),
     )
 }

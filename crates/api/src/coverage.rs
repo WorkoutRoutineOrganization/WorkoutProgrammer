@@ -8,10 +8,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use workout_core::{Coverage, Day, MAX_HEAVY_REPS, Program, SetGroup, dropset_reps};
+use workout_core::{Coverage, Day, MAX_HEAVY_REPS, Position, Program, SetGroup, dropset_reps};
 
 use crate::database::{Database, lookup_name};
 use crate::exercises::Exercise;
+use crate::logs::items;
 use crate::regular_sets::RegularSetLog;
 use crate::top_sets::TopSetLog;
 
@@ -39,7 +40,11 @@ impl Database {
     pub fn planned_coverage(&self, program: &Program) -> rusqlite::Result<WeeksCoverage> {
         let program = serde_json::to_value(program)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
-        self.coverage(&program, |_, _, exercise| planned_groups(exercise))
+        self.coverage(
+            &program,
+            |_, _, exercise| planned_groups(exercise),
+            |_, _, drill| planned_minutes(drill),
+        )
     }
 
     /// What a saved program trains, if there is one with this id.
@@ -61,28 +66,48 @@ impl Database {
             .map(|log| ((log.week, log.day as u8, lookup_name(&log.exercise)), log))
             .collect();
 
+        let mobility: HashMap<_, _> = self
+            .program_mobility(id)?
+            .into_iter()
+            .map(|log| ((log.week, log.day, log.position), log))
+            .collect();
+
         Ok(Some(ProgramCoverage {
-            planned: self.coverage(&program, |_, _, exercise| planned_groups(exercise))?,
-            done: self.coverage(&program, |week, day, exercise| {
-                let name = lookup_name(exercise["name"].as_str().unwrap_or_default());
-                let place = (week, day as u8, name);
-                if let Some(log) = top_sets.get(&place) {
-                    groups_after_top_set(log, exercise)
-                } else if let Some(log) = regular_sets.get(&place) {
-                    vec![regular_group(log, exercise)]
-                } else {
-                    Vec::new()
-                }
-            })?,
+            planned: self.coverage(
+                &program,
+                |_, _, exercise| planned_groups(exercise),
+                |_, _, drill| planned_minutes(drill),
+            )?,
+            done: self.coverage(
+                &program,
+                |week, day, exercise| {
+                    let name = lookup_name(exercise["name"].as_str().unwrap_or_default());
+                    let place = (week, day as u8, name);
+                    if let Some(log) = top_sets.get(&place) {
+                        groups_after_top_set(log, exercise)
+                    } else if let Some(log) = regular_sets.get(&place) {
+                        vec![regular_group(log, exercise)]
+                    } else {
+                        Vec::new()
+                    }
+                },
+                |week, day, drill| {
+                    let position = Position::deserialize(&drill["position"]).ok()?;
+                    let log = mobility.get(&(week, day, position))?;
+                    Some((position, log.sets_done, log.seconds_per_set))
+                },
+            )?,
         }))
     }
 
-    /// Adds up the sets that `groups` gives for each planned exercise. It gets the
+    /// Adds up the sets that `groups` gives for each planned exercise, and the sets and
+    /// seconds per set that `drills` gives for each planned mobility drill. Both get the
     /// week, counted from 1, and the day.
     fn coverage(
         &self,
         program: &Value,
         groups: impl Fn(usize, Day, &Value) -> Vec<SetGroup>,
+        drills: impl Fn(usize, Day, &Value) -> Option<(Position, u8, u8)>,
     ) -> rusqlite::Result<WeeksCoverage> {
         let mut known: HashMap<String, Option<Exercise>> = HashMap::new();
         let mut not_counted = BTreeSet::new();
@@ -93,6 +118,11 @@ impl Database {
                 let Ok(day) = Day::deserialize(&workout["day"]) else {
                     continue;
                 };
+                for planned in items(&workout["mobility"]) {
+                    if let Some((position, sets, seconds)) = drills(number, day, planned) {
+                        coverage.mobility.add(position, sets, seconds);
+                    }
+                }
                 for planned in items(&workout["exercises"]) {
                     let name = planned["name"].as_str().unwrap_or_default();
                     if !known.contains_key(name) {
@@ -117,12 +147,18 @@ impl Database {
     }
 }
 
-fn items(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
-}
-
 fn small(value: &Value) -> Option<u8> {
     u8::deserialize(value).ok()
+}
+
+/// The position, sets and seconds per set of a planned mobility drill.
+fn planned_minutes(drill: &Value) -> Option<(Position, u8, u8)> {
+    let position = Position::deserialize(&drill["position"]).ok()?;
+    Some((
+        position,
+        small(&drill["sets"])?,
+        small(&drill["seconds_per_set"])?,
+    ))
 }
 
 /// All sets that a program prescribes for an exercise.

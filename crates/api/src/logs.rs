@@ -1,9 +1,10 @@
-//! What logs of top sets and of regular sets have in common.
+//! What the logs of top sets, regular sets and mobility drills have in common.
 
 use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension};
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use workout_core::{Day, MAX_REPS};
 
@@ -34,6 +35,9 @@ pub enum LogError {
     NoBackoffSets,
     InvalidBackoffSets,
     NotOneCount,
+    NoDrill,
+    NoDrillWeight,
+    UnusedDrillWeight,
     Database(rusqlite::Error),
 }
 
@@ -69,6 +73,9 @@ impl fmt::Display for LogError {
             Self::NotOneCount => {
                 write!(f, "Give either dropsets_done or backoff_sets_done.")
             }
+            Self::NoDrill => write!(f, "The program has no such mobility drill."),
+            Self::NoDrillWeight => write!(f, "Loaded mobility drills need the weight."),
+            Self::UnusedDrillWeight => write!(f, "Only loaded mobility drills have a weight."),
             Self::Database(error) => error.fmt(f),
         }
     }
@@ -115,16 +122,14 @@ pub(crate) fn check_date(connection: &Connection, date: &str) -> Result<(), LogE
     Ok(())
 }
 
-/// What a saved program planned for an exercise on one day, if anything. `week`
-/// counts from 1.
+/// The workout that a saved program planned for a day, if any. `week` counts from 1.
 ///
 /// Reads the program as plain JSON, because older ones may not fit today's types.
-pub(crate) fn planned_exercise(
+pub(crate) fn planned_workout(
     connection: &Connection,
     program_id: i64,
     week: usize,
     day: Day,
-    exercise: &str,
 ) -> Result<Option<Value>, LogError> {
     let program: String = connection
         .query_row(
@@ -137,20 +142,39 @@ pub(crate) fn planned_exercise(
     let program: Value =
         serde_json::from_str(&program).map_err(|error| invalid_column(0, error))?;
 
-    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let Some(week) = week.checked_sub(1) else {
         return Ok(None);
     };
-    let name = lookup_name(exercise);
     Ok(items(&program["weeks"][week]["workouts"])
         .iter()
-        .filter(|workout| Day::deserialize(&workout["day"]).is_ok_and(|planned| planned == day))
+        .find(|workout| Day::deserialize(&workout["day"]).is_ok_and(|planned| planned == day))
+        .cloned())
+}
+
+/// What a saved program planned for an exercise on one day, if anything.
+pub(crate) fn planned_exercise(
+    connection: &Connection,
+    program_id: i64,
+    week: usize,
+    day: Day,
+    exercise: &str,
+) -> Result<Option<Value>, LogError> {
+    let name = lookup_name(exercise);
+    let workout = planned_workout(connection, program_id, week, day)?;
+    Ok(workout
+        .iter()
         .flat_map(|workout| items(&workout["exercises"]))
         .find(|exercise| {
             exercise["name"]
                 .as_str()
                 .is_some_and(|planned| lookup_name(planned) == name)
-        }))
+        })
+        .cloned())
+}
+
+/// The items of a list, or nothing if it isn't one.
+pub(crate) fn items(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// Rounds an estimated 1RM to 0.1 kg. More digits would only look exact.
@@ -163,17 +187,20 @@ pub(crate) fn planned_sets(exercise: &Value) -> Option<u8> {
     u8::deserialize(&exercise["sets"]).ok()
 }
 
-/// The day as it is written in JSON, such as `monday`.
-pub(crate) fn day_name(day: Day) -> rusqlite::Result<String> {
-    match serde_json::to_value(day) {
+/// A day or another choice as it is written in JSON, such as `monday`.
+pub(crate) fn json_name(choice: impl Serialize) -> rusqlite::Result<String> {
+    match serde_json::to_value(choice) {
         Ok(Value::String(name)) => Ok(name),
         other => Err(rusqlite::Error::ToSqlConversionFailure(
-            format!("a day became {other:?}").into(),
+            format!("a choice became {other:?}").into(),
         )),
     }
 }
 
-/// Reads a day written by [`day_name`].
-pub(crate) fn read_day(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Day> {
-    Day::deserialize(Value::String(row.get(column)?)).map_err(|error| invalid_column(column, error))
+/// Reads a choice written by [`json_name`].
+pub(crate) fn read_name<T: DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    column: usize,
+) -> rusqlite::Result<T> {
+    T::deserialize(Value::String(row.get(column)?)).map_err(|error| invalid_column(column, error))
 }
