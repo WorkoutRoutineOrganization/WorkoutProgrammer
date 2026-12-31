@@ -4,12 +4,12 @@
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use workout_core::{Day, MAX_HEAVY_REPS, dropset_reps};
+use workout_core::{Day, MAX_HEAVY_REPS, dropset_reps, estimate_one_rep_max};
 
 use crate::database::{Database, clean_name, lookup_name};
 use crate::logs::{
     LogError, MAX_SETS, MAX_WEIGHT_KG, check_date, check_reps, check_rpe, day_name,
-    planned_exercise, planned_sets, read_day,
+    planned_exercise, planned_sets, read_day, round_estimate,
 };
 
 /// A top set that was done. It replaces an earlier log of the same planned top set.
@@ -49,6 +49,8 @@ pub struct TopSetLog {
     pub weight_kg: f64,
     pub reps: u8,
     pub rpe: f64,
+    /// The 1RM this set points to, or `None` if it was too easy or too long to tell.
+    pub estimated_one_rep_max_kg: Option<f64>,
     /// The reps in each dropset, if this was a volume top set.
     pub dropset_reps: u8,
     /// How many dropsets the program prescribed, or `None` if it had none here.
@@ -199,7 +201,7 @@ fn sets_after_top_set(exercise: &Value) -> (Option<u8>, Option<u8>) {
 }
 
 fn read_log(row: &Row<'_>) -> rusqlite::Result<TopSetLog> {
-    let (reps, rpe) = (row.get(8)?, row.get(9)?);
+    let (weight_kg, reps, rpe) = (row.get(7)?, row.get(8)?, row.get(9)?);
     Ok(TopSetLog {
         id: row.get(0)?,
         program_id: row.get(1)?,
@@ -208,9 +210,10 @@ fn read_log(row: &Row<'_>) -> rusqlite::Result<TopSetLog> {
         day: read_day(row, 4)?,
         exercise: row.get(5)?,
         performed_on: row.get(6)?,
-        weight_kg: row.get(7)?,
+        weight_kg,
         reps,
         rpe,
+        estimated_one_rep_max_kg: estimate_one_rep_max(weight_kg, reps, rpe).map(round_estimate),
         dropset_reps: dropset_reps(reps, rpe),
         planned_dropsets: row.get(10)?,
         dropsets_done: row.get(11)?,

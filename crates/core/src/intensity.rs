@@ -184,7 +184,12 @@ pub const MAX_CHOSEN_REPS: u8 = 12;
 /// The most a person can usually lift for a number of reps, as a percentage of the
 /// 1RM.
 pub(crate) fn hardest_percent(reps: u8) -> f64 {
-    MAX.percent_for_reps.at(f64::from(reps))
+    hardest_percent_at(f64::from(reps))
+}
+
+/// [`hardest_percent`] between whole reps, because RPE goes in half steps.
+pub(crate) fn hardest_percent_at(reps: f64) -> f64 {
+    MAX.percent_for_reps.at(reps)
 }
 
 /// The most reps a person can usually do at a percentage of the 1RM, up to 30.
