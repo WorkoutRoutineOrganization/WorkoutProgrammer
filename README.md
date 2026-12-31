@@ -16,6 +16,8 @@ The exercise list, saved programs, logged sets, cardio sessions, 1RMs and settin
 
 Run the tests with `cargo test --workspace`.
 
+Two of the test files check the training itself against published guidelines, with a source for each limit: [one](crates/core/tests/intensity_sanity.rs) for the weight, sets and reps of each exercise, and [one](crates/api/tests/volume_sanity.rs) for the volume of whole weeks in three typical programs. One check is known to fail and is skipped. See it with `cargo test -p workout-core --test intensity_sanity -- --ignored`.
+
 ## How a week is chosen
 Each week depends only on its own settings, so two weeks with the same intensity and volume are identical. A program can have up to 52 weeks.
 
