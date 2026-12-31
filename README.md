@@ -121,6 +121,18 @@ An exercise can have a top set of 6 to 12 reps instead, for building muscle. Vol
 
 General Gainz sets the method, but RPE 9, how the RPE picks the share, how the number of sets is chosen, and going past 10 reps are this project's choices. The guide weights are close to [pooled results from many studies](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/), where people could do about 9 bench presses at 80% and 14 at 70%. The leg press allowed about 13 and 19, so how many reps a percentage allows depends on the exercise.
 
+### Strength endurance
+Any day of an exercise can have long sets for strength endurance instead of a top set. They have 15 reps up to the exercise's own maximum, or 20 if it isn't in the list, with a weight that leaves 1–3 in reserve. Volume picks 2, 3 or 4 sets. The week's intensity and the exercise's chosen reps don't change them.
+
+Only exercises suggested for 15 reps or more can have them, so mostly bodybuilding ones. Competition and max power lifts are left out because technique would limit such long sets, and squats because general strength exercises stop at 12 reps.
+
+The evidence is weaker than for the other qualities:
+
+- **At a percentage of the current 1RM**, sets of 15 reps or more [improved endurance more](https://researchers.westernsydney.edu.au/en/publications/influence-of-total-repetitions-per-set-on-local-muscular-enduranc/) than shorter ones. Compared with the 1RM from before the training, there was no difference.
+- **At a fixed weight**, endurance [seems to follow maximal strength](https://www.jstage.jst.go.jp/article/trainology/9/1/9_1/_article), so heavy training builds it too.
+
+The number of sets, and when a set [counts](#what-a-program-covers), are this project's choices. The page can't choose these days, and drops them when it copies a program. The React app can.
+
 ## Emerging strategies
 A program can follow [emerging strategies](https://download.styrke.dk/?file=S02.+RTS-seminar+december+2019++2.+Emerging+Strategies+Basics.pdf&page=traening) instead of weeks that are planned in advance. The method is Mike Tuchscherer's, of Reactive Training Systems:
 
@@ -238,9 +250,11 @@ The API counts the weekly sets for each of 15 muscle groups, and what those sets
 | Max strength | it has [1 to 5 reps at 80% of the 1RM or more](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/) |
 | Max power | the exercise's goal is competition or max power, at any weight |
 | Hypertrophy | it has 5 reps or more, with at most 5 left, or it is a volume dropset |
+| Strength endurance | it has 15 reps or more, with at most 5 left, and the exercise's goal isn't competition or max power |
 | Other | it is none of these, such as 6 reps at 64% |
 
-- **One set can count twice.** A hard set of 5 at 84% trains both max strength and hypertrophy.
+- **One set can count twice.** A hard set of 5 at 84% trains both max strength and hypertrophy, and a hard set of 15 trains both hypertrophy and strength endurance.
+- **Sets with a range of reps are planned at its lowest.** Ordinary sets of 8–20 count for strength endurance only once 15 or more reps are logged.
 - **Competition and max power exercises count only for power.** Speed and technique limit them, so they load and tire the muscles less than the percentage says. They still build some strength and muscle, which this leaves out.
 - **The limits are this project's simplification.** Training [closer to failure builds more muscle](https://sportrxiv.org/index.php/server/preprint/view/295), but gradually, and there is no exact point where a set starts to count.
 - **Counting power sets for each muscle has no research behind it.** It shows where the work goes, not how much is enough.
@@ -274,11 +288,11 @@ Intensity is `light`, `light_plus`, `moderate`, `moderate_plus`, `heavy`, `heavy
 }
 ```
 
-A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. `backoff_reps`, from 1 to 12, is the reps in each backoff set. `backoff_drop_percent`, from 0 to 50, is how much lighter they are than the top set. Neither can be used with a volume top set. What is left out is chosen by each week's settings, or for `backoff_reps` by the exercise's `reps` if it has them, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
+A top set's `reps` are from 1 to 12, and more than 5 gives a volume top set and dropsets. `backoff_sets`, from 1 to 10, is the number of backoff sets or dropsets. `backoff_reps`, from 1 to 12, is the reps in each backoff set. `backoff_drop_percent`, from 0 to 50, is how much lighter they are than the top set. Neither can be used with a volume top set. `endurance_days` lists the days with [strength endurance](#strength-endurance) sets, such as `["friday"]`. A day can't have both. What is left out of a top set is chosen by each week's settings, or for `backoff_reps` by the exercise's `reps` if it has them, so `{}` is a top set with everything on auto. A request that can't be used returns an `error` message.
 
 Add `"method": "emerging_strategies"` for [emerging strategies](#emerging-strategies), with only the week to repeat in `weeks`. Its weeks in the response also have a `block`, with its `number` and the `phase`, which is `development` or `easier`. Without a `method`, all weeks are planned in advance.
 
-The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve.
+The response has the same `weeks` in the same order, each with its `workouts`. An exercise's `top_set` has its `reps`, `rpe`, `percent_of_one_rep_max` and `backoff_drop_percent`, or is `null`. The exercise's own `sets` are the backoff sets or dropsets, and don't include the top set. The number of dropsets is what to do at least. Each exercise in a workout has its `rep_range`, or `null` if it isn't in the list. `reps` and `percent_of_one_rep_max` are `null` when any reps in `flexible_reps` will do, with 1–3 in reserve. Strength endurance sets also have `"is_endurance": true`.
 
 `GET /api/exercises?search=hang sn` returns up to 20 exercises where each word starts a word in the name. Leave out `search` for the start of the list.
 
@@ -318,7 +332,7 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
 
-`POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
+`POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy`, `strength_endurance` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
 
 `GET /api/programs/{id}/coverage` returns the same for a saved program, as `planned` and as `done`, which has only the logged sets.
 
