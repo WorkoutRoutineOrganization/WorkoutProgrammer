@@ -235,12 +235,36 @@ Known limits:
 ## Your 1RMs
 A 1RM can be saved for each exercise, so that an app can show the plan's percentages in kg. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
 
-The user enters it. The API also gives [estimates from logged top sets](#how-the-1rm-is-estimated), but they never change it. Programs still store only percentages, so a new 1RM applies to every program at once. Saving one replaces the exercise's earlier one, without keeping a history.
+The user enters it. The API also gives [estimates from logged top sets](#how-the-1rm-is-estimated), but they never change it. Programs still store only percentages, so a new 1RM applies to every program at once. Saving one replaces the exercise's earlier one, without keeping a history. [Tested 1RMs](#tested-1rms) are kept separately.
 
 Known limits:
 
 - **A tested 1RM isn't exact.** In [a review of repeated tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), results typically varied by 4.2% (the median coefficient of variation). The weights are a guide, and the RPE decides the real one for top sets.
 - **Each exercise needs its own.** A front squat doesn't use the back squat's 1RM, and pulls don't use the snatch's or clean's.
+
+## Tested 1RMs
+A 1RM that was really lifted can be saved with its date. Tests are kept, so that a lift can be followed over time. They don't change the 1RM that programs use. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
+
+**Each test is compared with the estimate** from up to 3 top sets before that day, if the newest is at most 4 weeks older. Top sets from the day itself are left out, because one of them could be the test. The estimates are worked out again each time, so they show how good the current calculation is, also for old tests.
+
+- **The average error** is how far off the estimates were. The average difference lets too high and too low cancel out, so it shows whether they lean one way.
+- **Even a perfect estimate would miss.** Tested 1RMs [vary by about 4.2%](https://pubmed.ncbi.nlm.nih.gov/32681399/) themselves.
+- **The test may not be a fair one.** After easier weeks a lifter is rested, so the test can be higher than what the top sets before them pointed to.
+- **A steady error matters less for emerging strategies.** They compare estimates only with each other, so estimates that are always 5% too low still show a stall. Errors that change from week to week do hide one.
+
+**Some lifts are also compared with each other**, from the latest test of each:
+
+| Ratio | Men | Women | From |
+|---|---|---|---|
+| Snatch to clean and jerk | 80% | 82% | [2,994 top 10 lifters](https://buleria.unileon.es/handle/10612/18730) at World Championships and Olympic Games, 1998–2018 |
+| Front squat to back squat | 91% | 87% | [13 lifters](https://www.mdpi.com/2076-3417/14/9/3762) from the Spanish national team |
+| Clean and jerk to front squat | 89% | 88% | The same 13 |
+| Clean and jerk to back squat | 81% | 76% | The same 13 |
+
+- **They aren't targets.** They describe elite weightlifters, and nothing here shows that moving toward them makes anyone better.
+- **The squat ratios are weak evidence.** They come from 6 men and 7 women. The study gives only the average of each lift, and the ratios are this project's calculation from those.
+- **Small differences mean nothing.** When both tests vary by 4.2%, a ratio of 80% varies by about 5 points.
+- **Lifts are matched by these names.** A test of "Squat" isn't used for "Back squat".
 
 ## Cardio
 Cardio sessions can be logged with their date, activity, minutes and effort. Distance and average heart rate are optional. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
@@ -431,6 +455,16 @@ The response adds what was planned: the `step`, `name`, `planned_sets` and `seco
 The response adds the `updated_at` time in UTC. `GET /api/one-rep-maxes` lists all of them by name, and `DELETE /api/one-rep-maxes?exercise=back squat` deletes one.
 
 `GET /api/one-rep-maxes/estimates` lists the estimates from logged top sets, each with the number of `sets` it is the average of and the date of the newest, `performed_on`.
+
+`PUT /api/one-rep-max-tests` saves a tested 1RM. One of the same exercise on the same day is replaced.
+
+```json
+{ "exercise": "Back squat", "performed_on": "2026-12-21", "weight_kg": 155 }
+```
+
+The response adds the test's `id`. `DELETE /api/one-rep-max-tests/{id}` deletes one.
+
+`GET /api/benchmarks` returns every test, grouped in `lifts`, each with the `estimate` from before it and the `difference_percent`, which is negative when the estimate was too low. Both are `null` without a usable top set in the 4 weeks before. `accuracy` has the number of `tests` with an estimate, the `average_error_percent` and the `average_difference_percent`, for each lift and for all of them, or is `null`. `ratios` lists the lifts that are compared, with a `percent` that is `null` until both are tested.
 
 `GET /api/settings` returns the settings, and `PATCH /api/settings` changes them. `weight_increment_kg` must be 0.5, 1, 1.25, 2, 2.5 or 5.
 
