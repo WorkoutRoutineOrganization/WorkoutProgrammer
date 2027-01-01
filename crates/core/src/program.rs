@@ -488,7 +488,9 @@ fn validate(
                 exercise: name.to_owned(),
             });
         }
-        if !seen.insert(name.to_lowercase()) {
+        // The database and the logs ignore case and extra spaces too.
+        let words: Vec<_> = name.split_whitespace().collect();
+        if !seen.insert(words.join(" ").to_lowercase()) {
             return Err(RequestError::DuplicateExercise {
                 exercise: name.to_owned(),
             });
