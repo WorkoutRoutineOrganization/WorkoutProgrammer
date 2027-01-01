@@ -1,5 +1,6 @@
 //! The HTTP API, which also serves the web page.
 
+mod benchmarks;
 mod cardio;
 mod coverage;
 mod database;
@@ -17,12 +18,16 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Position, Program, ProgramRequest, RequestError, generate_program};
 
+pub use benchmarks::{
+    Accuracy, Benchmarks, ComparedTest, LiftBenchmark, LiftRatio, NewOneRepMaxTest, OneRepMaxTest,
+    OneRepMaxTestError, RatioReference,
+};
 pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
 pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;
@@ -91,6 +96,12 @@ pub fn app(database: Database) -> Router {
                 .delete(delete_one_rep_max),
         )
         .route("/api/one-rep-maxes/estimates", get(estimate_one_rep_maxes))
+        .route("/api/one-rep-max-tests", put(log_one_rep_max_test))
+        .route(
+            "/api/one-rep-max-tests/{id}",
+            delete(delete_one_rep_max_test),
+        )
+        .route("/api/benchmarks", get(show_benchmarks))
         .route("/api/cardio", get(list_cardio).post(log_cardio))
         .route("/api/cardio/{id}", delete(delete_cardio_log))
         .route("/api/settings", get(get_settings).patch(change_settings))
@@ -402,6 +413,32 @@ async fn delete_one_rep_max(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn log_one_rep_max_test(
+    State(database): State<Database>,
+    new: Result<Json<NewOneRepMaxTest>, JsonRejection>,
+) -> Result<Json<OneRepMaxTest>, ApiError> {
+    let Json(new) = new?;
+    let test = run_blocking(move || Ok(database.log_one_rep_max_test(&new)?)).await?;
+    Ok(Json(test))
+}
+
+async fn delete_one_rep_max_test(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(id) = id?;
+    if run_blocking(move || Ok(database.delete_one_rep_max_test(id)?)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(LogError::NoLog.into())
+    }
+}
+
+async fn show_benchmarks(State(database): State<Database>) -> Result<Json<Benchmarks>, ApiError> {
+    let benchmarks = run_blocking(move || Ok(database.benchmarks()?)).await?;
+    Ok(Json(benchmarks))
+}
+
 async fn list_cardio(State(database): State<Database>) -> Result<Json<Vec<CardioLog>>, ApiError> {
     let logs = run_blocking(move || Ok(database.cardio_logs()?)).await?;
     Ok(Json(logs))
@@ -628,6 +665,15 @@ impl From<OneRepMaxError> for ApiError {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
                 message: error.to_string(),
             },
+        }
+    }
+}
+
+impl From<OneRepMaxTestError> for ApiError {
+    fn from(error: OneRepMaxTestError) -> Self {
+        match error {
+            OneRepMaxTestError::OneRepMax(error) => error.into(),
+            OneRepMaxTestError::Log(error) => error.into(),
         }
     }
 }

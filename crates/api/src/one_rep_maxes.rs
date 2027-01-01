@@ -15,7 +15,7 @@ use crate::logs::{MAX_WEIGHT_KG, round_estimate};
 const SETS_IN_ESTIMATE: usize = 3;
 
 /// The sets in an estimate are at most this many days older than the newest.
-const DAYS_IN_ESTIMATE: f64 = 28.0;
+pub(crate) const DAYS_IN_ESTIMATE: f64 = 28.0;
 
 /// A 1RM to save. It replaces the exercise's earlier one.
 #[derive(Debug, Clone, Deserialize)]
@@ -41,6 +41,16 @@ pub struct EstimatedOneRepMax {
     pub sets: usize,
     /// The date of the newest of them.
     pub performed_on: String,
+}
+
+/// The 1RM that one logged top set points to.
+pub(crate) struct SetEstimate {
+    pub lookup_name: String,
+    exercise: String,
+    performed_on: String,
+    /// The date as a number of days.
+    pub day_number: f64,
+    weight_kg: f64,
 }
 
 #[derive(Debug)]
@@ -76,16 +86,7 @@ impl From<rusqlite::Error> for OneRepMaxError {
 impl Database {
     /// Saves an exercise's 1RM, replacing its earlier one if any.
     pub fn set_one_rep_max(&self, new: &NewOneRepMax) -> Result<OneRepMax, OneRepMaxError> {
-        let exercise = clean_name(&new.exercise);
-        if exercise.is_empty() {
-            return Err(OneRepMaxError::BlankName);
-        }
-        if exercise.chars().count() > MAX_NAME_LENGTH {
-            return Err(OneRepMaxError::LongName);
-        }
-        if !(new.weight_kg > 0.0 && new.weight_kg <= MAX_WEIGHT_KG) {
-            return Err(OneRepMaxError::InvalidWeight);
-        }
+        let exercise = check_one_rep_max(&new.exercise, new.weight_kg)?;
         Ok(self.connection().query_row(
             "INSERT INTO one_rep_maxes (lookup_name, exercise, weight_kg)
              VALUES (?1, ?2, ?3)
@@ -112,25 +113,27 @@ impl Database {
     /// Lists the estimated 1RM of every exercise with logged top sets that allow one, by
     /// the exercise's name.
     pub fn estimated_one_rep_maxes(&self) -> rusqlite::Result<Vec<EstimatedOneRepMax>> {
-        struct Estimate {
-            lookup_name: String,
-            exercise: String,
-            performed_on: String,
-            day_number: f64,
-            weight_kg: f64,
-        }
-        let connection = self.connection();
-        let mut statement = connection.prepare_cached(
-            "SELECT lookup_name, exercise, performed_on, julianday(performed_on),
-                    weight_kg, reps, rpe
-             FROM top_set_logs ORDER BY lookup_name, performed_on DESC, id DESC",
-        )?;
-        let estimates = statement
+        Ok(self
+            .set_estimates()?
+            .chunk_by(|a, b| a.lookup_name == b.lookup_name)
+            .filter_map(|sets| average_latest(&sets.iter().collect::<Vec<_>>()))
+            .collect())
+    }
+
+    /// The estimate from every logged top set that allows one, by the exercise's name and
+    /// then newest first.
+    pub(crate) fn set_estimates(&self) -> rusqlite::Result<Vec<SetEstimate>> {
+        self.connection()
+            .prepare_cached(
+                "SELECT lookup_name, exercise, performed_on, julianday(performed_on),
+                        weight_kg, reps, rpe
+                 FROM top_set_logs ORDER BY lookup_name, performed_on DESC, id DESC",
+            )?
             .query_map([], |row| {
                 let estimate = estimate_one_rep_max(row.get(4)?, row.get(5)?, row.get(6)?);
                 estimate
                     .map(|weight_kg| {
-                        Ok(Estimate {
+                        Ok(SetEstimate {
                             lookup_name: row.get(0)?,
                             exercise: row.get(1)?,
                             performed_on: row.get(2)?,
@@ -141,25 +144,7 @@ impl Database {
                     .transpose()
             })?
             .filter_map(Result::transpose)
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(estimates
-            .chunk_by(|a, b| a.lookup_name == b.lookup_name)
-            .map(|sets| {
-                let newest = &sets[0];
-                let latest: Vec<f64> = sets
-                    .iter()
-                    .take(SETS_IN_ESTIMATE)
-                    .take_while(|set| newest.day_number - set.day_number <= DAYS_IN_ESTIMATE)
-                    .map(|set| set.weight_kg)
-                    .collect();
-                EstimatedOneRepMax {
-                    exercise: newest.exercise.clone(),
-                    weight_kg: round_estimate(latest.iter().sum::<f64>() / latest.len() as f64),
-                    sets: latest.len(),
-                    performed_on: newest.performed_on.clone(),
-                }
-            })
-            .collect())
+            .collect()
     }
 
     /// Deletes an exercise's 1RM. Returns whether it had one.
@@ -170,6 +155,38 @@ impl Database {
         )?;
         Ok(deleted > 0)
     }
+}
+
+/// Checks a 1RM, and returns the exercise's name without extra spaces.
+pub(crate) fn check_one_rep_max(exercise: &str, weight_kg: f64) -> Result<String, OneRepMaxError> {
+    let exercise = clean_name(exercise);
+    if exercise.is_empty() {
+        return Err(OneRepMaxError::BlankName);
+    }
+    if exercise.chars().count() > MAX_NAME_LENGTH {
+        return Err(OneRepMaxError::LongName);
+    }
+    if !(weight_kg > 0.0 && weight_kg <= MAX_WEIGHT_KG) {
+        return Err(OneRepMaxError::InvalidWeight);
+    }
+    Ok(exercise)
+}
+
+/// The estimated 1RM from the sets of one exercise, newest first. `None` without any.
+pub(crate) fn average_latest(sets: &[&SetEstimate]) -> Option<EstimatedOneRepMax> {
+    let newest = sets.first()?;
+    let latest: Vec<f64> = sets
+        .iter()
+        .take(SETS_IN_ESTIMATE)
+        .take_while(|set| newest.day_number - set.day_number <= DAYS_IN_ESTIMATE)
+        .map(|set| set.weight_kg)
+        .collect();
+    Some(EstimatedOneRepMax {
+        exercise: newest.exercise.clone(),
+        weight_kg: round_estimate(latest.iter().sum::<f64>() / latest.len() as f64),
+        sets: latest.len(),
+        performed_on: newest.performed_on.clone(),
+    })
 }
 
 fn read_one_rep_max(row: &Row<'_>) -> rusqlite::Result<OneRepMax> {
