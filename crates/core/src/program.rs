@@ -27,6 +27,18 @@ pub enum Day {
     Sunday,
 }
 
+impl Day {
+    pub const ALL: [Self; 7] = [
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+        Self::Sunday,
+    ];
+}
+
 /// The most weeks in one program.
 pub const MAX_WEEKS: usize = 52;
 

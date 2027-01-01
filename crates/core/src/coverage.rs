@@ -69,6 +69,27 @@ impl Muscle {
         Self::Adductors,
         Self::Calves,
     ];
+
+    /// What to call it within a sentence.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::FrontDelts => "front delts",
+            Self::SideDelts => "side delts",
+            Self::RearDelts => "rear delts",
+            Self::Chest => "chest",
+            Self::UpperBack => "upper back",
+            Self::Lats => "lats",
+            Self::Biceps => "biceps",
+            Self::Triceps => "triceps",
+            Self::Abs => "abs",
+            Self::LowerBack => "lower back",
+            Self::Glutes => "glutes",
+            Self::Quads => "quads",
+            Self::Hamstrings => "hamstrings",
+            Self::Adductors => "adductors",
+            Self::Calves => "calves",
+        }
+    }
 }
 
 /// The muscles that an exercise trains.
@@ -156,7 +177,7 @@ impl SetCounts {
     }
 }
 
-fn count(goal: Goal, group: SetGroup) -> SetCounts {
+pub(crate) fn count(goal: Goal, group: SetGroup) -> SetCounts {
     // Speed and technique limit these lifts, so the muscles aren't loaded as heavily, or
     // tired as much, as the percentage says.
     let is_fast = matches!(goal, Goal::Competition | Goal::MaxPower);

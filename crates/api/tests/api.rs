@@ -1673,3 +1673,360 @@ async fn endurance_days_are_saved_and_counted() {
     assert_eq!(quads("planned")["hypertrophy"], 6.0);
     assert_eq!(quads("done")["strength_endurance"], 2.0);
 }
+
+fn assert_close(actual: &Value, expected: f64) {
+    let actual = actual.as_f64().unwrap();
+    assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
+}
+
+/// Saves a program with two equal weeks and returns its path.
+async fn save_two_weeks(app: Router) -> String {
+    let week = json!({ "intensity": "heavy", "volume": "medium" });
+    let settings = json!({
+        "weeks": [week, week],
+        "exercises": [
+            { "name": "Back squat", "days": ["monday", "friday"], "top_sets": { "monday": { "reps": 1 } } },
+            { "name": "Lying leg curl", "days": ["monday"] },
+            { "name": "Mystery lift", "days": ["friday"], "top_sets": { "friday": { "reps": 8 } } },
+        ],
+    });
+    let new = json!({ "name": "Base", "settings": settings });
+    let (status, saved) = post(app, "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    format!("/api/programs/{}", saved["id"])
+}
+
+async fn put(app: Router, path: &str, body: Value) -> Value {
+    let (status, body) = send_json(app, Method::PUT, path, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+/// Logs a single on Monday of week 1, with 3 of its 4 x 3 backoff sets.
+async fn log_single(app: Router, path: &str, rpe: f64) {
+    let log = json!({
+        "week": 1, "day": "monday", "exercise": "back squat",
+        "performed_on": "2026-01-05", "weight_kg": 180, "reps": 1, "rpe": rpe,
+    });
+    let log = put(app.clone(), &format!("{path}/top-sets"), log).await;
+    let (status, _) = send_json(
+        app,
+        Method::PATCH,
+        &format!("/api/top-sets/{}", log["id"]),
+        json!({ "backoff_sets_done": 3 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn shows_how_heavy_each_lift_is() {
+    let app = new_app();
+    let path = save_two_weeks(app.clone()).await;
+    let (_, body) = get(app.clone(), &format!("{path}/coverage")).await;
+    let planned = &body["planned"]["heaviness"][0];
+
+    // 1 at 93% and 4 x 3 at 84% on Monday, and 5 x 3 at 84% on Friday.
+    let squat = &planned[0];
+    assert_eq!(squat["exercise"], "Back squat");
+    assert_eq!(squat["reps"], 28);
+    assert_close(&squat["average_percent"], (93.0 + 27.0 * 84.0) / 28.0);
+    assert_eq!(squat["reps_at_80"], 28);
+    assert_eq!(squat["reps_at_90"], 1);
+    assert_eq!(squat["workouts"][0]["day"], "monday");
+    assert_close(&squat["workouts"][0]["inol"], 1.0 / 7.0 + 12.0 / 16.0);
+    assert_close(&squat["workouts"][1]["inol"], 15.0 / 16.0);
+    assert_close(&squat["inol"], 1.0 / 7.0 + 27.0 / 16.0);
+
+    let curl = &planned[1];
+    assert_eq!(curl["average_percent"], Value::Null);
+    assert_eq!(curl["sets_without_percent"], 3);
+    // Lifts without muscles are here too. A top set of 8 at 80% and 5 dropsets of 5.
+    assert_eq!(planned[2]["reps"], 33);
+    assert_eq!(planned[2]["reps_at_80"], 33);
+
+    let (_, live) = post(
+        app,
+        "/api/program/coverage",
+        json!({
+            "weeks": [{ "intensity": "light", "volume": "low" }],
+            "exercises": [{ "name": "Snatch", "days": ["monday"] }],
+        }),
+    )
+    .await;
+    assert_eq!(live["heaviness"][0][0]["reps_at_80"], 0);
+}
+
+#[tokio::test]
+async fn logged_weights_show_how_heavy_the_lifts_were() {
+    let app = new_app();
+    let path = save_two_weeks(app.clone()).await;
+    log_single(app.clone(), &path, 8.0).await;
+    let friday = json!({
+        "week": 1, "day": "friday", "exercise": "Back squat",
+        "performed_on": "2026-01-09", "weight_kg": 158, "sets_done": 5, "reps": 3,
+        "last_set_reps": 2,
+    });
+    put(app.clone(), &format!("{path}/regular-sets"), friday).await;
+
+    let coverage = format!("{path}/coverage");
+    let (_, body) = get(app.clone(), &coverage).await;
+    let squat = &body["done"]["heaviness"][0][0];
+    assert_eq!(squat["reps"], 0);
+    assert_eq!(squat["sets_without_one_rep_max"], 9);
+
+    let max = json!({ "exercise": "back squat", "weight_kg": 200 });
+    put(app.clone(), "/api/one-rep-maxes", max).await;
+    let (_, body) = get(app.clone(), &coverage).await;
+    let squat = &body["done"]["heaviness"][0][0];
+    // 1 at 90%, 9 at 10% less, and 14 at 79%.
+    assert_eq!(squat["reps"], 24);
+    assert_close(
+        &squat["average_percent"],
+        (90.0 + 9.0 * 81.0 + 14.0 * 79.0) / 24.0,
+    );
+    assert_eq!(squat["reps_at_80"], 10);
+    assert_eq!(squat["reps_at_90"], 1);
+    assert_eq!(body["done"]["heaviness"][1][0]["reps"], 0);
+
+    // With steps of 5 kg, 158 kg is within half a step of 80%.
+    send_json(
+        app.clone(),
+        Method::PATCH,
+        "/api/settings",
+        json!({ "weight_increment_kg": 5 }),
+    )
+    .await;
+    let (_, body) = get(app, &coverage).await;
+    assert_eq!(body["done"]["heaviness"][0][0]["reps_at_80"], 24);
+}
+
+#[tokio::test]
+async fn compares_logs_with_the_plan() {
+    let app = new_app();
+    let path = save_two_weeks(app.clone()).await;
+    let adherence = format!("{path}/adherence");
+    let (status, body) = get(app.clone(), &adherence).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "last_workout": null, "weeks": [], "off_target": [] })
+    );
+
+    log_single(app.clone(), &path, 9.5).await;
+    let (_, body) = get(app.clone(), &adherence).await;
+    assert_eq!(
+        body,
+        json!({
+            "last_workout": { "week": 1, "day": "monday" },
+            "weeks": [[
+                {
+                    "exercise": "Back squat", "planned_sets": 5, "sets_done": 4,
+                    "extra_sets": 0, "sets_not_logged": 0,
+                    "rpe_difference": 1.5, "rpe_count": 1,
+                },
+                {
+                    "exercise": "Lying leg curl", "planned_sets": 3, "sets_done": 0,
+                    "extra_sets": 0, "sets_not_logged": 3,
+                    "rpe_difference": null, "rpe_count": 0,
+                },
+            ]],
+            "off_target": [],
+        })
+    );
+
+    // One set more than planned, with no reps left where 1 to 3 were planned.
+    let curl = json!({
+        "week": 2, "day": "monday", "exercise": "Lying leg curl",
+        "performed_on": "2026-01-12", "weight_kg": 40, "sets_done": 4, "reps": 10,
+        "last_set_rpe": 10,
+    });
+    put(app.clone(), &format!("{path}/regular-sets"), curl).await;
+    let (_, body) = get(app.clone(), &adherence).await;
+    // The rest of week 1 is due now.
+    assert_eq!(body["weeks"][0][0]["planned_sets"], 10);
+    assert_eq!(body["weeks"][0][2]["sets_not_logged"], 6);
+    assert_eq!(
+        body["weeks"][1][1],
+        json!({
+            "exercise": "Lying leg curl", "planned_sets": 3, "sets_done": 3,
+            "extra_sets": 1, "sets_not_logged": 0,
+            "rpe_difference": 1.0, "rpe_count": 1,
+        })
+    );
+    // Friday isn't.
+    assert_eq!(body["weeks"][1].as_array().unwrap().len(), 2);
+
+    let (status, _) = get(app, "/api/programs/99/adherence").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Saves a week with singles on three days and logs them, each as its weight, reps and RPE.
+/// Returns the lifts that are off target.
+async fn off_target(app: Router, exercise: &str, singles: [(f64, u8, f64); 3]) -> Value {
+    let days = ["monday", "wednesday", "friday"];
+    let settings = json!({
+        "weeks": [{ "intensity": "heavy", "volume": "low" }],
+        "exercises": [{
+            "name": exercise, "days": days,
+            "top_sets": { "monday": {}, "wednesday": {}, "friday": {} },
+        }],
+    });
+    let new = json!({ "name": "Singles", "settings": settings });
+    let (status, saved) = post(app.clone(), "/api/programs", new).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    let path = format!("/api/programs/{}", saved["id"]);
+    for (day, (weight_kg, reps, rpe)) in days.into_iter().zip(singles) {
+        let log = json!({
+            "week": 1, "day": day, "exercise": exercise, "performed_on": "2026-01-05",
+            "weight_kg": weight_kg, "reps": reps, "rpe": rpe,
+        });
+        put(app.clone(), &format!("{path}/top-sets"), log).await;
+    }
+    get(app, &format!("{path}/adherence")).await.1["off_target"].take()
+}
+
+#[tokio::test]
+async fn finds_lifts_that_are_consistently_off_target() {
+    // Singles are planned at 93% and RPE 8.
+    let squat = async |singles, one_rep_max: Option<f64>| {
+        let app = new_app();
+        if let Some(weight) = one_rep_max {
+            let max = json!({ "exercise": "Back squat", "weight_kg": weight });
+            put(app.clone(), "/api/one-rep-maxes", max).await;
+        }
+        off_target(app, "Back squat", singles).await
+    };
+    let too_hard = [(186.0, 1, 9.0), (186.0, 1, 9.5), (185.0, 1, 9.0)];
+
+    let as_planned = squat(too_hard, Some(200.0)).await;
+    assert_eq!(as_planned[0]["exercise"], "Back squat");
+    assert_eq!(as_planned[0]["workouts"], 3);
+    assert_eq!(as_planned[0]["is_fast"], false);
+    assert_close(&as_planned[0]["rpe_difference"], 3.5 / 3.0);
+    assert_eq!(as_planned[0]["work"], "as_planned");
+    assert_eq!(squat(too_hard, Some(190.0)).await[0]["work"], "more");
+    assert_eq!(squat(too_hard, Some(220.0)).await[0]["work"], "less");
+    assert_eq!(squat(too_hard, None).await[0]["work"], Value::Null);
+
+    let extra_reps = [(186.0, 2, 9.0), (186.0, 2, 9.0), (186.0, 1, 9.0)];
+    assert_eq!(squat(extra_reps, Some(200.0)).await[0]["work"], "more");
+    // With more weight and fewer reps, or the reverse, it isn't clear.
+    assert_eq!(squat(extra_reps, Some(220.0)).await[0]["work"], Value::Null);
+
+    let too_easy = [(186.0, 1, 7.0), (186.0, 1, 6.5), (186.0, 1, 7.0)];
+    let too_easy = squat(too_easy, Some(200.0)).await;
+    assert!(too_easy[0]["rpe_difference"].as_f64().unwrap() < -1.0);
+
+    for not_consistent in [
+        [(186.0, 1, 9.0), (186.0, 1, 8.5), (186.0, 1, 9.0)],
+        [(186.0, 1, 9.0), (186.0, 1, 7.0), (186.0, 1, 9.0)],
+    ] {
+        assert_eq!(squat(not_consistent, Some(200.0)).await, json!([]));
+    }
+
+    let snatch = off_target(new_app(), "Snatch", too_hard).await;
+    assert_eq!(snatch[0]["is_fast"], true);
+}
+
+/// The comment about a topic, if there is exactly one.
+fn comment<'a>(review: &'a Value, topic: &str) -> Option<&'a Value> {
+    let comments = review["comments"].as_array().unwrap();
+    let mut found = comments.iter().filter(|comment| comment["topic"] == topic);
+    found.next().filter(|_| found.next().is_none())
+}
+
+#[tokio::test]
+async fn reviews_a_saved_program_for_its_goal() {
+    let app = new_app();
+    let path = save_two_weeks(app.clone()).await;
+    let (status, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(review["goal"], "strength");
+    assert_eq!(review["weeks"], json!([1, 2]));
+    assert_eq!(review["not_reviewed"], json!(["Mystery lift"]));
+
+    let heavy = comment(&review, "heavy_sets").unwrap();
+    assert_eq!(heavy["kind"], "fits");
+    assert_eq!(heavy["basis"], "limited");
+    assert!(
+        heavy["text"]
+            .as_str()
+            .unwrap()
+            .contains("Back squat (2 of 2)")
+    );
+    assert!(
+        heavy["sources"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+    assert_eq!(comment(&review, "frequency").unwrap()["kind"], "fits");
+    assert_eq!(comment(&review, "order").unwrap()["kind"], "fits");
+    assert_eq!(comment(&review, "growth_sets"), None);
+
+    let (_, review) = get(app.clone(), &format!("{path}/review?goal=hypertrophy")).await;
+    assert_eq!(review["goal"], "hypertrophy");
+    assert_eq!(review["suggested_goal"], "strength");
+    let growth = comment(&review, "growth_sets").unwrap();
+    assert_eq!(growth["kind"], "question");
+    assert!(growth["text"].as_str().unwrap().contains("hamstrings (3)"));
+    // Sets of 3 at 84% are for strength, not too easy.
+    assert_eq!(comment(&review, "easy_sets"), None);
+
+    let (status, _) = get(app.clone(), &format!("{path}/review?goal=running")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get(app, "/api/programs/99/review").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn reviews_a_program_before_it_is_saved() {
+    let days = ["monday", "tuesday", "wednesday"];
+    let settings = json!({
+        "weeks": [
+            { "intensity": "moderate", "volume": "high" },
+            { "intensity": "light", "volume": "low" },
+        ],
+        "exercises": [
+            { "name": "Lying leg curl", "days": ["monday"] },
+            { "name": "Back squat", "days": days },
+        ],
+    });
+    let app = new_app();
+    let path = "/api/program/review?goal=strength";
+    let (status, review) = post(app.clone(), path, settings).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(review["weeks"], json!([1]));
+    assert_eq!(comment(&review, "heavy_sets").unwrap()["kind"], "question");
+    assert_eq!(comment(&review, "order").unwrap()["kind"], "question");
+    assert_eq!(comment(&review, "easier_weeks").unwrap()["kind"], "fits");
+    assert_eq!(
+        comment(&review, "days_in_a_row").unwrap()["title"],
+        "Glutes, quads and adductors work hard 3 days in a row"
+    );
+    let (status, _) = post(app.clone(), path, json!({ "weeks": [], "exercises": [] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, programs) = get(app, "/api/programs").await;
+    assert_eq!(programs, json!([]));
+}
+
+#[tokio::test]
+async fn reviews_only_the_last_block_of_emerging_strategies() {
+    let app = new_app();
+    let path = save_emerging(app.clone(), "Blocks").await;
+    let (_, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([1]));
+
+    let (status, _) = add_week(app.clone(), &path, 1, "easier_week").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([1]));
+    assert_eq!(comment(&review, "easier_weeks"), None);
+
+    let block = json!({ "after_week": 2, "next": "new_block", "settings": emerging_settings() });
+    let (status, body) = post(app.clone(), &format!("{path}/weeks"), block).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, review) = get(app, &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([3]));
+}
