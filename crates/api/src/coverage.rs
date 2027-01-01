@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use workout_core::{Coverage, Day, MAX_HEAVY_REPS, Position, Program, SetGroup, dropset_reps};
 
-use crate::database::{Database, lookup_name};
+use crate::database::Database;
 use crate::exercises::Exercise;
-use crate::logs::items;
+use crate::heaviness::{LiftHeaviness, planned_heaviness};
+use crate::logs::{ExerciseLog, items};
 use crate::regular_sets::RegularSetLog;
 use crate::top_sets::TopSetLog;
 
@@ -27,6 +28,8 @@ pub struct WeeksCoverage {
     /// Exercises that aren't counted, because they aren't in the exercise list or have
     /// no muscles there.
     pub not_counted: BTreeSet<String>,
+    /// How heavy each lift is in each week, whether or not its muscles are known.
+    pub heaviness: Vec<Vec<LiftHeaviness>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -42,6 +45,7 @@ impl Database {
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
         self.coverage(
             &program,
+            planned_heaviness(&program),
             |_, _, exercise| planned_groups(exercise),
             |_, _, drill| planned_minutes(drill),
         )
@@ -55,17 +59,7 @@ impl Database {
         let program: Value = serde_json::from_str(saved.program.get())
             .map_err(|error| crate::database::invalid_column(4, error))?;
 
-        let top_sets: HashMap<_, _> = self
-            .program_top_sets(id)?
-            .into_iter()
-            .map(|log| ((log.week, log.day as u8, lookup_name(&log.exercise)), log))
-            .collect();
-        let regular_sets: HashMap<_, _> = self
-            .program_regular_sets(id)?
-            .into_iter()
-            .map(|log| ((log.week, log.day as u8, lookup_name(&log.exercise)), log))
-            .collect();
-
+        let logs = self.program_logs(id)?;
         let mobility: HashMap<_, _> = self
             .program_mobility(id)?
             .into_iter()
@@ -75,21 +69,17 @@ impl Database {
         Ok(Some(ProgramCoverage {
             planned: self.coverage(
                 &program,
+                planned_heaviness(&program),
                 |_, _, exercise| planned_groups(exercise),
                 |_, _, drill| planned_minutes(drill),
             )?,
             done: self.coverage(
                 &program,
-                |week, day, exercise| {
-                    let name = lookup_name(exercise["name"].as_str().unwrap_or_default());
-                    let place = (week, day as u8, name);
-                    if let Some(log) = top_sets.get(&place) {
-                        groups_after_top_set(log, exercise)
-                    } else if let Some(log) = regular_sets.get(&place) {
-                        vec![regular_group(log, exercise)]
-                    } else {
-                        Vec::new()
-                    }
+                self.done_heaviness(&program, &logs)?,
+                |week, day, exercise| match logs.find(week, day, exercise) {
+                    Some(ExerciseLog::TopSet(log)) => groups_after_top_set(log, exercise),
+                    Some(ExerciseLog::Regular(log)) => vec![regular_group(log, exercise)],
+                    None => Vec::new(),
                 },
                 |week, day, drill| {
                     let position = Position::deserialize(&drill["position"]).ok()?;
@@ -106,6 +96,7 @@ impl Database {
     fn coverage(
         &self,
         program: &Value,
+        heaviness: Vec<Vec<LiftHeaviness>>,
         groups: impl Fn(usize, Day, &Value) -> Vec<SetGroup>,
         drills: impl Fn(usize, Day, &Value) -> Option<(Position, u8, u8)>,
     ) -> rusqlite::Result<WeeksCoverage> {
@@ -143,11 +134,15 @@ impl Database {
             }
             weeks.push(coverage);
         }
-        Ok(WeeksCoverage { weeks, not_counted })
+        Ok(WeeksCoverage {
+            weeks,
+            not_counted,
+            heaviness,
+        })
     }
 }
 
-fn small(value: &Value) -> Option<u8> {
+pub(crate) fn small(value: &Value) -> Option<u8> {
     u8::deserialize(value).ok()
 }
 
@@ -162,7 +157,7 @@ fn planned_minutes(drill: &Value) -> Option<(Position, u8, u8)> {
 }
 
 /// All sets that a program prescribes for an exercise.
-fn planned_groups(exercise: &Value) -> Vec<SetGroup> {
+pub(crate) fn planned_groups(exercise: &Value) -> Vec<SetGroup> {
     let sets = small(&exercise["sets"]).unwrap_or(0);
     let top_set = &exercise["top_set"];
     let Some(reps) = small(&top_set["reps"]) else {

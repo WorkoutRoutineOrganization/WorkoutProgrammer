@@ -1,10 +1,12 @@
 //! The HTTP API, which also serves the web page.
 
+mod adherence;
 mod cardio;
 mod coverage;
 mod database;
 mod emerging;
 mod exercises;
+mod heaviness;
 mod logs;
 mod mobility;
 mod one_rep_maxes;
@@ -23,11 +25,13 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use workout_core::{Position, Program, ProgramRequest, RequestError, generate_program};
 
+pub use adherence::{Adherence, LiftAdherence, OffTarget, WorkDone};
 pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
 pub use coverage::{ProgramCoverage, WeeksCoverage};
 pub use database::Database;
 pub use emerging::{LiftProgress, LiftWeek, NewWeek, NextWeek, Progress, Suggestion, WeekError};
 pub use exercises::{AddError, Exercise, NewExercise, NewMuscles, SEARCH_LIMIT};
+pub use heaviness::{LiftHeaviness, WorkoutInol};
 pub use logs::{LogError, MAX_SETS, MAX_WEIGHT_KG};
 pub use mobility::{MobilityLog, NewMobilityLog, PositionDrills, position_drills};
 pub use one_rep_maxes::{EstimatedOneRepMax, NewOneRepMax, OneRepMax, OneRepMaxError};
@@ -44,6 +48,7 @@ pub fn app(database: Database) -> Router {
         .route("/api/program", post(create_program))
         .route("/api/program/coverage", post(cover_program))
         .route("/api/programs/{id}/coverage", get(cover_saved_program))
+        .route("/api/programs/{id}/adherence", get(compare_with_plan))
         .route(
             "/api/exercises",
             get(search_exercises).post(add_exercise).patch(set_muscles),
@@ -127,6 +132,15 @@ async fn cover_saved_program(
     let Path(id) = id?;
     let coverage = run_blocking(move || Ok(database.program_coverage(id)?)).await?;
     coverage.map(Json).ok_or_else(ApiError::no_program)
+}
+
+async fn compare_with_plan(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<Adherence>, ApiError> {
+    let Path(id) = id?;
+    let adherence = run_blocking(move || Ok(database.adherence(id)?)).await?;
+    adherence.map(Json).ok_or_else(ApiError::no_program)
 }
 
 fn generate(database: &Database, request: &ProgramRequest) -> Result<Program, ApiError> {

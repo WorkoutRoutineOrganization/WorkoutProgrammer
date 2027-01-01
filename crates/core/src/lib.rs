@@ -3,6 +3,7 @@
 
 mod coverage;
 mod goal;
+mod heaviness;
 mod intensity;
 mod mobility;
 mod one_rep_max;
@@ -12,6 +13,7 @@ mod top_set;
 
 pub use coverage::{Coverage, Muscle, Muscles, SetCounts, SetGroup};
 pub use goal::{Goal, KnownExercise};
+pub use heaviness::Heaviness;
 pub use intensity::{Intensity, MAX_CHOSEN_REPS, Prescription, Volume, prescribe};
 pub use mobility::{Drill, MobilityMinutes, MobilityPlan, Position, Step, drill};
 pub use one_rep_max::{LiftState, estimate_one_rep_max, lift_state, weekly_estimates};
