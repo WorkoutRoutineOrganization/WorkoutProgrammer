@@ -300,6 +300,39 @@ INOL is for comparing weeks of the same lift. Its author, Hristo Hristov, also g
 - **INOL never uses more than 98%.** It grows without limit toward 100%.
 - **Backoff sets are taken to follow the plan**, with its reps and its drop from the logged top set, because only their number is logged.
 
+## Review of a program's design
+The API can review a program in writing: what fits its goal, what to question, and why. It works for saved programs and for ones that are still being made. This is only in the API, not on the page. The [React app](https://github.com/WorkoutRoutineOrganization/WorkoutProgrammerFrontend) uses it.
+
+The goal is strength, hypertrophy or weightlifting. Without a choice, it is weightlifting if at least a third of the sets are of competition and max power lifts, and otherwise whichever of the other two gets more sets.
+
+Each comment either `fits` or is a `question`, and says what it rests on: `studies`, `limited` evidence, or a `coach`'s rule of thumb or common practice.
+
+| Checked for | What is checked | A question if | Rests on |
+|---|---|---|---|
+| Hypertrophy | Muscle-building sets per muscle in an average week | under 5 or over 20 | [Studies](https://sportrxiv.org/index.php/server/preprint/view/460): 4 is the fewest with a measurable effect, and each set adds the most from 5 to 10 |
+| Hypertrophy | Slow lifts that count as "other" | more than half of a lift's sets do | [Studies](https://sportrxiv.org/index.php/server/preprint/view/295) |
+| Strength | Sets of 1–5 reps at 80% or more for each general strength lift | fewer than half of the weeks have 3 | [Limited](https://pubmed.ncbi.nlm.nih.gov/34527944/) |
+| Strength | Days per week for each general strength lift | only one | [Studies](https://sportrxiv.org/index.php/server/preprint/view/460) |
+| Strength | Whether those lifts change between weeks or days | all stay the same for 4 weeks or more | [Studies](https://pubmed.ncbi.nlm.nih.gov/35044672/): 0.31 effect size on the 1RM, none shown on growth |
+| Weightlifting | Competition lifts at 80% or more | none gets there | Coach: [Prilepin's chart](https://liftvault.com/resources/prilepins-table-inol/) |
+| Weightlifting | Slow lifts for the quads, such as squats | there are none | [Limited](https://repository.essex.ac.uk/33841/1/Joffe_et_al.pdf): a strong link with the squat, which doesn't prove a cause |
+| Strength, weightlifting | The order within a workout | a main lift comes after other work | [Studies](https://pubmed.ncbi.nlm.nih.gov/32077380/) |
+| Every goal | Muscle-building sets for a muscle in one workout | over 11 | [Limited](https://sportrxiv.org/index.php/server/preprint/view/537) |
+| Every goal | Days in a row with hard sets for a muscle | 3 or more | Coach, and [two](https://pubmed.ncbi.nlm.nih.gov/29967584/) small [studies](https://pubmed.ncbi.nlm.nih.gov/27682004/) found no harm in 3 |
+| Every goal | INOL of a lift | over 4 in a week or 2 in a workout | Coach: [Hristov](https://www.elitefts.com/wp/wp-content/uploads/2022/03/Hristove-article.pdf) |
+| Every goal | Weeks in a row without a light one | over 8 | Coach: [athletes do it](https://pmc.ncbi.nlm.nih.gov/articles/PMC10948666) every 5.6 weeks, give or take 2.3, but [a trial](https://pmc.ncbi.nlm.nih.gov/articles/PMC10809978/) found no gain from a week off |
+
+- **Questions aren't errors.** A program can have good reasons for each of them, so the app changes nothing and doesn't stop anything.
+- **There is no overall score.** It would hide trade-offs, and look more certain than the evidence is.
+- **Light and Light+ weeks are left out**, apart from the last row, unless all weeks are light. For emerging strategies, only the last block is reviewed, and not for staying the same or lacking a light week, because that is the method.
+- **The exact limits are this project's choice**, based on the sources. Most effects change gradually.
+
+Known limits:
+
+- **It only knows the plan.** Logs, experience, sleep, injuries and cardio aren't looked at.
+- **Each exercise counts on its own.** Back squats on Monday and front squats on Thursday are two lifts on one day each.
+- **Exercises that aren't in the list can't be reviewed.** They are named in the response.
+
 ## Plan against reality
 For a saved program, the API compares the logs with the plan:
 
@@ -425,6 +458,30 @@ The numbers aren't rounded. `reps_at_80` includes `reps_at_90`. `average_percent
 Each week also has its `mobility`, with the minutes for each of the `positions` and `muscles`.
 
 `GET /api/programs/{id}/coverage` returns the same for a saved program, as `planned` and as `done`, which has only the logged sets.
+
+`POST /api/program/review` takes the same body as `POST /api/program` and [reviews its design](#review-of-a-programs-design). `GET /api/programs/{id}/review` does the same for a saved program. Both take an optional `?goal=`, which is `strength`, `hypertrophy` or `weightlifting`.
+
+```json
+{
+  "goal": "strength",
+  "suggested_goal": "strength",
+  "weeks": [1, 2],
+  "comments": [
+    {
+      "topic": "order",
+      "kind": "fits",
+      "title": "The main lifts come first",
+      "text": "Strength rises the most in the exercises at the start of a workout.",
+      "basis": "studies",
+      "sources": [{ "title": "Analysis of 11 studies on exercise order", "url": "https://pubmed.ncbi.nlm.nih.gov/32077380/" }]
+    }
+  ],
+  "not_reviewed": [],
+  "without_muscles": []
+}
+```
+
+`weeks` are the ones that were reviewed. `not_reviewed` has the exercises that aren't in the exercise list, and `without_muscles` those in the list without muscles, which are missing from the numbers for muscles.
 
 `GET /api/programs/{id}/adherence` [compares its logs with the plan](#plan-against-reality). `last_workout` has the `week` and `day` of the last one with a log, or is `null`. `weeks` goes up to that week, with a list of lifts for each:
 

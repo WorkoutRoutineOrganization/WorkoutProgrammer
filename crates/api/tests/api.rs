@@ -1928,3 +1928,105 @@ async fn finds_lifts_that_are_consistently_off_target() {
     let snatch = off_target(new_app(), "Snatch", too_hard).await;
     assert_eq!(snatch[0]["is_fast"], true);
 }
+
+/// The comment about a topic, if there is exactly one.
+fn comment<'a>(review: &'a Value, topic: &str) -> Option<&'a Value> {
+    let comments = review["comments"].as_array().unwrap();
+    let mut found = comments.iter().filter(|comment| comment["topic"] == topic);
+    found.next().filter(|_| found.next().is_none())
+}
+
+#[tokio::test]
+async fn reviews_a_saved_program_for_its_goal() {
+    let app = new_app();
+    let path = save_two_weeks(app.clone()).await;
+    let (status, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(review["goal"], "strength");
+    assert_eq!(review["weeks"], json!([1, 2]));
+    assert_eq!(review["not_reviewed"], json!(["Mystery lift"]));
+
+    let heavy = comment(&review, "heavy_sets").unwrap();
+    assert_eq!(heavy["kind"], "fits");
+    assert_eq!(heavy["basis"], "limited");
+    assert!(
+        heavy["text"]
+            .as_str()
+            .unwrap()
+            .contains("Back squat (2 of 2)")
+    );
+    assert!(
+        heavy["sources"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+    assert_eq!(comment(&review, "frequency").unwrap()["kind"], "fits");
+    assert_eq!(comment(&review, "order").unwrap()["kind"], "fits");
+    assert_eq!(comment(&review, "growth_sets"), None);
+
+    let (_, review) = get(app.clone(), &format!("{path}/review?goal=hypertrophy")).await;
+    assert_eq!(review["goal"], "hypertrophy");
+    assert_eq!(review["suggested_goal"], "strength");
+    let growth = comment(&review, "growth_sets").unwrap();
+    assert_eq!(growth["kind"], "question");
+    assert!(growth["text"].as_str().unwrap().contains("hamstrings (3)"));
+    // Sets of 3 at 84% are for strength, not too easy.
+    assert_eq!(comment(&review, "easy_sets"), None);
+
+    let (status, _) = get(app.clone(), &format!("{path}/review?goal=running")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get(app, "/api/programs/99/review").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn reviews_a_program_before_it_is_saved() {
+    let days = ["monday", "tuesday", "wednesday"];
+    let settings = json!({
+        "weeks": [
+            { "intensity": "moderate", "volume": "high" },
+            { "intensity": "light", "volume": "low" },
+        ],
+        "exercises": [
+            { "name": "Lying leg curl", "days": ["monday"] },
+            { "name": "Back squat", "days": days },
+        ],
+    });
+    let app = new_app();
+    let path = "/api/program/review?goal=strength";
+    let (status, review) = post(app.clone(), path, settings).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(review["weeks"], json!([1]));
+    assert_eq!(comment(&review, "heavy_sets").unwrap()["kind"], "question");
+    assert_eq!(comment(&review, "order").unwrap()["kind"], "question");
+    assert_eq!(comment(&review, "easier_weeks").unwrap()["kind"], "fits");
+    assert_eq!(
+        comment(&review, "days_in_a_row").unwrap()["title"],
+        "Glutes, quads and adductors work hard 3 days in a row"
+    );
+    let (status, _) = post(app.clone(), path, json!({ "weeks": [], "exercises": [] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, programs) = get(app, "/api/programs").await;
+    assert_eq!(programs, json!([]));
+}
+
+#[tokio::test]
+async fn reviews_only_the_last_block_of_emerging_strategies() {
+    let app = new_app();
+    let path = save_emerging(app.clone(), "Blocks").await;
+    let (_, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([1]));
+
+    let (status, _) = add_week(app.clone(), &path, 1, "easier_week").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, review) = get(app.clone(), &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([1]));
+    assert_eq!(comment(&review, "easier_weeks"), None);
+
+    let block = json!({ "after_week": 2, "next": "new_block", "settings": emerging_settings() });
+    let (status, body) = post(app.clone(), &format!("{path}/weeks"), block).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, review) = get(app, &format!("{path}/review")).await;
+    assert_eq!(review["weeks"], json!([3]));
+}

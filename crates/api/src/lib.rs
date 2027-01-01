@@ -12,6 +12,7 @@ mod mobility;
 mod one_rep_maxes;
 mod programs;
 mod regular_sets;
+mod review;
 mod settings;
 mod top_sets;
 
@@ -23,7 +24,9 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
-use workout_core::{Position, Program, ProgramRequest, RequestError, generate_program};
+use workout_core::{
+    Position, Program, ProgramGoal, ProgramRequest, RequestError, generate_program,
+};
 
 pub use adherence::{Adherence, LiftAdherence, OffTarget, WorkDone};
 pub use cardio::{CardioError, CardioLog, Effort, MAX_DISTANCE_KM, MAX_MINUTES, NewCardioLog};
@@ -37,6 +40,7 @@ pub use mobility::{MobilityLog, NewMobilityLog, PositionDrills, position_drills}
 pub use one_rep_maxes::{EstimatedOneRepMax, NewOneRepMax, OneRepMax, OneRepMaxError};
 pub use programs::{NewProgram, ProgramSummary, Rename, SaveError, SavedProgram};
 pub use regular_sets::{NewRegularSetLog, RegularSetLog};
+pub use review::ProgramReview;
 pub use settings::{Settings, SettingsChange, SettingsError, WEIGHT_INCREMENTS_KG};
 pub use top_sets::{NewTopSetLog, SetsDone, TopSetLog};
 
@@ -47,6 +51,8 @@ pub fn app(database: Database) -> Router {
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/program", post(create_program))
         .route("/api/program/coverage", post(cover_program))
+        .route("/api/program/review", post(review_program))
+        .route("/api/programs/{id}/review", get(review_saved_program))
         .route("/api/programs/{id}/coverage", get(cover_saved_program))
         .route("/api/programs/{id}/adherence", get(compare_with_plan))
         .route(
@@ -132,6 +138,39 @@ async fn cover_saved_program(
     let Path(id) = id?;
     let coverage = run_blocking(move || Ok(database.program_coverage(id)?)).await?;
     coverage.map(Json).ok_or_else(ApiError::no_program)
+}
+
+#[derive(Deserialize)]
+struct ReviewQuery {
+    /// Left out, the review uses the goal that the program seems to have.
+    goal: Option<ProgramGoal>,
+}
+
+/// Reviews a program's design, without saving it.
+async fn review_program(
+    State(database): State<Database>,
+    query: Result<Query<ReviewQuery>, QueryRejection>,
+    request: Result<Json<ProgramRequest>, JsonRejection>,
+) -> Result<Json<ProgramReview>, ApiError> {
+    let Query(query) = query?;
+    let Json(request) = request?;
+    let review = run_blocking(move || {
+        let program = generate(&database, &request)?;
+        Ok(database.review_plan(&program, query.goal)?)
+    })
+    .await?;
+    Ok(Json(review))
+}
+
+async fn review_saved_program(
+    State(database): State<Database>,
+    id: Result<Path<i64>, PathRejection>,
+    query: Result<Query<ReviewQuery>, QueryRejection>,
+) -> Result<Json<ProgramReview>, ApiError> {
+    let Path(id) = id?;
+    let Query(query) = query?;
+    let review = run_blocking(move || Ok(database.review_program(id, query.goal)?)).await?;
+    review.map(Json).ok_or_else(ApiError::no_program)
 }
 
 async fn compare_with_plan(

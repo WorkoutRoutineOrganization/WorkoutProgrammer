@@ -9,6 +9,7 @@ mod mobility;
 mod one_rep_max;
 mod program;
 mod rep_range;
+mod review;
 mod top_set;
 
 pub use coverage::{Coverage, Muscle, Muscles, SetCounts, SetGroup};
@@ -23,6 +24,10 @@ pub use program::{
     generate_program,
 };
 pub use rep_range::{InvalidRepRange, MAX_REPS, RepRange};
+pub use review::{
+    Basis, Comment, CommentKind, Design, DesignWeek, DesignWorkout, Lift, ProgramGoal, Review,
+    Source, Topic, review,
+};
 pub use top_set::{
     MAX_BACKOFF_DROP, MAX_BACKOFF_SETS, MAX_HEAVY_REPS, MAX_TOP_SET_REPS, TopSet, TopSetChoice,
     dropset_reps,
