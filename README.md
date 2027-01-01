@@ -277,9 +277,9 @@ Measure it again with `cargo bench --bench exercise_search`. It takes less than 
 ## Layout
 - `crates/core`: the generator, with no web code
 - `crates/api`: the HTTP API and the database, which also serves the page
-- `crates/api/benches`: measures the speed of exercise searches
 - `crates/api/migrations`: the database tables and the starting exercise list
 - `frontend`: the web page
+- `crates/api/benches`: measures the speed of exercise searches
 
 ## What a program covers
 The API counts the weekly sets for each of 15 muscle groups, and what those sets train. A set counts fully for the muscles an exercise trains directly, and as half for those that only assist. Of the ways to count these, [this one fitted the research best](https://sportrxiv.org/index.php/server/preprint/view/460) for muscle growth and strength.
