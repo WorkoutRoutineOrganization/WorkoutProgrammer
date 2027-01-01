@@ -166,7 +166,7 @@ Known limits:
 
 - **The method itself is barely tested.** No controlled trial of emerging strategies was found in a quick search. It comes from coaching practice.
 - **Easier weeks are for recovery, not a proven way to get stronger.** In [a trial with 39 trained people](https://pmc.ncbi.nlm.nih.gov/articles/PMC10809978/), a week off halfway through 9 weeks probably cost a little strength, and made no difference to muscle growth. That was a full week off, and not after a stall.
-- **A slow lift can look stalled.** In the simulation, a lift that gains only 0.5% a week is stopped too early 33–45% of the time.
+- **A slow lift can look stalled.** In the simulation, a lift that gains only 0.5% a week is stopped too early 33–45% of the time. The longer a block runs, the more likely this gets, also for faster lifts. [Simulated lifters](#simulated-lifters) show how much.
 - **Weeks count by their number, not their date.** A break between two weeks isn't noticed.
 - **The app doesn't learn your time to peak yet.** That needs several finished blocks.
 
@@ -324,6 +324,34 @@ Known limits:
 - **Skipped and not written down look the same.** Sets without a log are given separately.
 - **A lower weight hides fatigue.** Someone who takes weight off the bar to stay at RPE 8 has a difference of 0. The average intensity of the logged sets shows it instead.
 - **RPE is an estimate**, and a difference of half a point in one workout means little.
+
+## Simulated lifters
+[One test file](crates/api/tests/simulated_lifters.rs) lets made-up lifters train through whole programs, log their top sets and ask the app what to do next. Their real strength is known, so the advice can be checked against it. It covers [when to stop repeating a week](#when-progress-has-stopped) and [RPEs that are consistently off](#when-the-rpe-is-consistently-off).
+
+Strength varies from day to day, ratings are off, weights are rounded, and some lifters skip workouts, go on holiday or change the weights. With two top sets a week, a typical lifter's weekly estimate varies by 1.8%, and an erratic one's by 2.9%. Their reps follow Brzycki's formula and not the app's curve, because with the same curve the estimates would be right by definition.
+
+The results below are for typical lifters. They come from 1,000 lifters, and the tests use 100 to stay fast:
+
+| Lifter | Advice |
+|---|---|
+| Gains 1% a week until week 6, then stalls | 13% told to take an easier week before week 6, 94% by week 10 |
+| The same, but gets weaker after week 6 | 13% before week 6, all by week 10 |
+| Skips 1 in 5 workouts, or takes 2 weeks off | not told early more often |
+| Entered a 1RM that is 10% too high | 94% told within 4 weeks that it is too hard |
+| Entered a 1RM that is 10% too low | all told within 4 weeks that it is too easy |
+| Entered the right 1RM | told in 2% of weeks that the RPE is off |
+
+They also show a weakness. The stall rule looks again after every week, so chance gets many tries to stop a lift that still goes up. These lifts never stall:
+
+| Real gain | Easier week suggested by week 6 | By week 12 |
+|---|---|---|
+| 1% a week | 24% | 72% |
+| 0.5% a week | 49% | 96% |
+| 0.25% a week | 65% | 100% |
+
+The last row matters most for experienced lifters. Competitive powerlifters [added 20–25 kg a year to their squat](https://ro.ecu.edu.au/ecuworks2022-2026/628), which is about 0.25% a week at 180 kg. That average includes easier weeks and blocks that didn't work, so a good block should gain faster.
+
+**This tests the logic of the advice, not whether the training works.** How these lifters gain strength is an assumption. So are their errors, which are only set to vary about as much as the studies above found.
 
 ## API
 `POST /api/program`
