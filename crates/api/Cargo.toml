@@ -14,4 +14,11 @@ workout-core = { path = "../core" }
 
 [dev-dependencies]
 http-body-util = "0.1"
+# The hooks let a test count the steps SQLite takes for a search.
+rusqlite = { version = "0.44", features = ["hooks"] }
 tower = { version = "0.5", features = ["util"] }
+
+# It prints its own table, so it doesn't use Rust's built-in benchmark runner.
+[[bench]]
+name = "exercise_search"
+harness = false

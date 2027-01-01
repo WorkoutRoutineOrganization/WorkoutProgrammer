@@ -310,6 +310,9 @@ fn read_rep_range(row: &Row<'_>, column: usize) -> rusqlite::Result<RepRange> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn names(db: &Database, text: &str) -> Vec<String> {
@@ -416,6 +419,69 @@ mod tests {
             db.search_exercises(text)
                 .unwrap_or_else(|error| panic!("{text:?}: {error}"));
         }
+    }
+
+    /// Counts the steps SQLite takes. Unlike time, they are the same on every run.
+    fn steps(db: &Database, work: impl FnOnce()) -> usize {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&steps);
+        let count = move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        };
+        db.connection().progress_handler(1, Some(count)).unwrap();
+        work();
+        db.connection()
+            .progress_handler(1, None::<fn() -> bool>)
+            .unwrap();
+        steps.load(Ordering::Relaxed)
+    }
+
+    /// The steps leave out the work inside the full-text index, which
+    /// `benches/exercise_search.rs` times.
+    #[test]
+    fn a_longer_list_does_not_take_more_steps_to_search() {
+        let with_added = |count: i64| {
+            let db = Database::in_memory().unwrap();
+            db.connection()
+                .execute(
+                    "WITH RECURSIVE numbers (n) AS
+                         (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ?1)
+                     INSERT INTO exercises (name, lookup_name, goal, min_reps, max_reps)
+                     SELECT 'Paused squat ' || n, 'paused squat ' || n, 'bodybuilding', 8, 20
+                     FROM numbers",
+                    [count],
+                )
+                .unwrap();
+            db
+        };
+        let (short, long) = (with_added(100), with_added(5_000));
+        for text in [
+            "",
+            "p",
+            "paused squat",
+            "squat",
+            "squat paused",
+            "xylophone",
+        ] {
+            let search = |db: &Database| {
+                steps(db, || {
+                    db.search_exercises(text).unwrap();
+                })
+            };
+            let (few, many) = (search(&short), search(&long));
+            assert!(few > 0, "{text:?}");
+            assert!(many <= few * 3 / 2, "{text:?}: {few} steps became {many}");
+        }
+        let look_up = |db: &Database| {
+            steps(db, || {
+                let found = db.known_exercises(["Paused squat 50", "Unknown"]).unwrap();
+                assert_eq!(found.len(), 1);
+            })
+        };
+        let (few, many) = (look_up(&short), look_up(&long));
+        assert!(few > 0);
+        assert!(many <= few * 3 / 2, "{few} steps became {many}");
     }
 
     #[test]

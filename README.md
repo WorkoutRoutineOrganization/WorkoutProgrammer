@@ -260,9 +260,24 @@ The smallest step between two weights that can be loaded is saved as a setting: 
 
 It is one setting for every exercise, so dumbbells or machines with other steps than the barbell need rounding by hand.
 
+## Search speed
+Searching stays fast with far more exercises than the list has now. These are median times in milliseconds for one API request on a 2.1 GHz server, by the number of made-up variations added to the list:
+
+| Search | None added | 1,000 | 10,000 | 100,000 |
+|---|---|---|---|---|
+| `s` | 0.19 | 0.12 | 0.12 | 0.12 |
+| `squat` | 0.14 | 0.31 | 0.29 | 0.51 |
+| `squat paused` | 0.11 | 0.16 | 0.39 | 0.77 |
+| `jerk barbell deficit`, the slowest of 11 | 0.11 | 0.22 | 0.35 | 1.16 |
+
+The 99th percentile was below 2 ms for every search. An answer within [about 100 ms](https://www.nngroup.com/articles/response-times-3-important-limits/) feels instant, so there is no reason to make search faster.
+
+Measure it again with `cargo bench --bench exercise_search`. It takes less than a minute, and the times depend on the computer. They leave out the network, the browser, and several people searching or saving at once. A test also checks that SQLite doesn't take more steps when the list grows. It counts steps instead of time, so a slow computer can't make it fail.
+
 ## Layout
 - `crates/core`: the generator, with no web code
 - `crates/api`: the HTTP API and the database, which also serves the page
+- `crates/api/benches`: measures the speed of exercise searches
 - `crates/api/migrations`: the database tables and the starting exercise list
 - `frontend`: the web page
 
