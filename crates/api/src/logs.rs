@@ -1,5 +1,6 @@
 //! What the logs of top sets, regular sets and mobility drills have in common.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -8,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use workout_core::{Day, MAX_REPS};
 
-use crate::database::{invalid_column, lookup_name};
+use crate::database::{Database, invalid_column, lookup_name};
+use crate::regular_sets::RegularSetLog;
+use crate::top_sets::TopSetLog;
 
 /// The heaviest weight that can be logged. It only catches typing mistakes.
 pub const MAX_WEIGHT_KG: f64 = 1000.0;
@@ -170,6 +173,64 @@ pub(crate) fn planned_exercise(
                 .is_some_and(|planned| lookup_name(planned) == name)
         })
         .cloned())
+}
+
+/// The week, counted from 1, the day and the exercise.
+type Place = (usize, Day, String);
+
+/// What was logged for the exercises of one saved program.
+pub(crate) struct ProgramLogs {
+    top_sets: HashMap<Place, TopSetLog>,
+    regular_sets: HashMap<Place, RegularSetLog>,
+}
+
+/// The log of one planned exercise.
+pub(crate) enum ExerciseLog<'a> {
+    TopSet(&'a TopSetLog),
+    Regular(&'a RegularSetLog),
+}
+
+impl Database {
+    pub(crate) fn program_logs(&self, program_id: i64) -> rusqlite::Result<ProgramLogs> {
+        let top_sets = self.program_top_sets(program_id)?.into_iter();
+        let regular_sets = self.program_regular_sets(program_id)?.into_iter();
+        Ok(ProgramLogs {
+            top_sets: top_sets
+                .map(|log| ((log.week, log.day, lookup_name(&log.exercise)), log))
+                .collect(),
+            regular_sets: regular_sets
+                .map(|log| ((log.week, log.day, lookup_name(&log.exercise)), log))
+                .collect(),
+        })
+    }
+}
+
+impl ProgramLogs {
+    /// The log of an exercise as it is in the program.
+    pub(crate) fn find(&self, week: usize, day: Day, exercise: &Value) -> Option<ExerciseLog<'_>> {
+        let name = lookup_name(exercise["name"].as_str().unwrap_or_default());
+        let place = (week, day, name);
+        let top_set = self.top_sets.get(&place).map(ExerciseLog::TopSet);
+        top_set.or_else(|| self.regular_sets.get(&place).map(ExerciseLog::Regular))
+    }
+
+    /// The last workout in the program that has a log, as its week and day.
+    pub(crate) fn last_workout(&self) -> Option<(usize, Day)> {
+        let places = self.top_sets.keys().chain(self.regular_sets.keys());
+        places.map(|&(week, day, _)| (week, day)).max()
+    }
+}
+
+/// Every exercise in a week of a program, with its day.
+pub(crate) fn exercises_in(week: &Value) -> impl Iterator<Item = (Day, &Value)> {
+    items(&week["workouts"])
+        .iter()
+        .filter_map(|workout| Some((Day::deserialize(&workout["day"]).ok()?, workout)))
+        .flat_map(|(day, workout)| {
+            items(&workout["exercises"])
+                .iter()
+                .map(move |exercise| (day, exercise))
+        })
 }
 
 /// The items of a list, or nothing if it isn't one.

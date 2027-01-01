@@ -2,6 +2,7 @@
 //! can be shown in kg, and the ones estimated from logged top sets. An estimate never
 //! replaces an entered 1RM by itself.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use rusqlite::{Row, params};
@@ -107,6 +108,14 @@ impl Database {
             )?
             .query_map([], read_one_rep_max)?
             .collect()
+    }
+
+    /// Every saved 1RM in kg, by the exercise's [`lookup_name`].
+    pub(crate) fn one_rep_maxes_by_name(&self) -> rusqlite::Result<HashMap<String, f64>> {
+        let maxes = self.one_rep_maxes()?.into_iter();
+        Ok(maxes
+            .map(|max| (lookup_name(&max.exercise), max.weight_kg))
+            .collect())
     }
 
     /// Lists the estimated 1RM of every exercise with logged top sets that allow one, by

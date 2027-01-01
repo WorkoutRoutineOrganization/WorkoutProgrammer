@@ -283,7 +283,74 @@ The API counts the weekly sets for each of 15 muscle groups, and what those sets
 - **The limits are this project's simplification.** Training [closer to failure builds more muscle](https://sportrxiv.org/index.php/server/preprint/view/295), but gradually, and there is no exact point where a set starts to count.
 - **Counting power sets for each muscle has no research behind it.** It shows where the work goes, not how much is enough.
 - **Which muscles an exercise trains is mostly based on anatomy**, not on measured growth. Squats are an exception: they [grew the quads, glutes and adductors, but not the hamstrings](https://link.springer.com/doi/10.1007/s00421-019-04181-y).
-- **Logs have no percentage**, so logged sets are taken to be as heavy as planned.
+- **Logs have no percentage**, so logged sets are taken to be as heavy as planned here. [How heavy each lift is](#how-heavy-each-lift-is) uses the logged weights instead.
+
+## How heavy each lift is
+Counting sets can't tell a week at 82% from one at 92%. For each lift and week, the API therefore also gives:
+
+- **Average intensity:** the average percentage of the 1RM over all reps.
+- **Reps at 80% or more, and at 90% or more.** Of the ways to train compared in [a review](https://link.springer.com/article/10.1007/s40279-024-02006-3), the heaviest loads were the most likely to give the largest strength gains. The 1RM tests resemble heavy training, which may explain part of that.
+- **INOL**, the intensity number of lifts: the reps divided by 100 minus the percentage, added up over all sets. It combines volume and intensity in one number for each workout and week.
+
+INOL is for comparing weeks of the same lift. Its author, Hristo Hristov, also gives [limits for one lift](https://www.elitefts.com/wp/wp-content/uploads/2022/03/Hristove-article.pdf): 0.4 to 1 in a workout is doable and 1 to 2 tough, and under 2 in a week is easy, 2 to 3 tough and 3 to 4 brutal. These are one coach's rules of thumb, not tested research, so the app doesn't judge weeks by them.
+
+- **Sets without a percentage aren't included**, such as those of 8–12 reps with 1–3 left. Their reps aren't exact, and INOL underrates light sets close to failure. They are counted separately, because a week with many of them is harder than its INOL.
+- **Logged sets use their weight and the 1RM you entered.** Without a 1RM, they have no percentage. Only the current 1RM is known, so changing it also changes the earlier weeks.
+- **Weights are allowed to be rounded.** A logged weight counts as 80% when it is within half of [the smallest weight step](#the-smallest-weight-step) of it, or less than about one percentage point below it.
+- **INOL never uses more than 98%.** It grows without limit toward 100%.
+- **Backoff sets are taken to follow the plan**, with its reps and its drop from the logged top set, because only their number is logged.
+
+## Plan against reality
+For a saved program, the API compares the logs with the plan:
+
+- **Sets done**, out of those planned up to the last workout with a log. Later workouts aren't due yet. Extra sets are counted separately, so they don't hide missing ones elsewhere.
+- **RPE difference:** the logged RPE minus the target, on average. Top sets have an exact target. Sets that should leave 1–3 reps have a target of RPE 7 to 9, and only what is outside it counts. Other sets have no target RPE.
+
+If the difference keeps rising while the weight follows the plan, that hints at fatigue or a 1RM that is set too high. This is a reading of how RPE works and not a tested rule.
+
+### When the RPE is consistently off
+A lift is consistently off target when its last three logged RPEs that have a target are all at least 1 too high, or all at least 1 too low. Smaller or single differences happen by chance: people expect [about 1 rep fewer](https://sportrxiv.org/index.php/server/preprint/view/67) than they can really do. The rule itself is this project's choice.
+
+It can mean two things: the weight is wrong for the lifter, or the lifter's ratings are. The API also compares the weight and reps of the top sets with the plan, because someone who lifts more than planned should first follow the plan. It never changes a weight or a 1RM by itself.
+
+To find out which one it is, an app can suggest an anchor set: guess the reps left, then do as many as possible and count. `is_fast` marks competition and max power lifts, where going to failure tests technique more than strength.
+
+- **Whether anchor sets make ratings better isn't settled.** [Nine trained men](https://pubmed.ncbi.nlm.nih.gov/37436724/) who took a bench press set to failure in every session for six weeks didn't clearly improve. [Another small study](https://digitalcommons.wku.edu/ijesab/vol11/iss11/76) with nine men found that practice helped. An anchor set still shows how far off a rating is now.
+- **A coach's opinion is only a second one.** [259 coaches](https://pmc.ncbi.nlm.nih.gov/articles/PMC9588140/) who watched videos of squats and curls were off by 1.2 reps on average near the end of a set, and by 4.8 early in it.
+- **Bar speed isn't used.** In [a study of the squat](https://pmc.ncbi.nlm.nih.gov/articles/PMC10901726/), it predicted the reps left with an error under 2, but only with a profile for each person and a sensor on the bar. It did worst with the lightest weights, so it helps least in long sets.
+
+Known limits:
+
+- **Skipped and not written down look the same.** Sets without a log are given separately.
+- **A lower weight hides fatigue.** Someone who takes weight off the bar to stay at RPE 8 has a difference of 0. The average intensity of the logged sets shows it instead.
+- **RPE is an estimate**, and a difference of half a point in one workout means little.
+
+## How a block went
+For a saved program, the API reports on each block that has logs. A block of [emerging strategies](#emerging-strategies) includes its easier weeks. A program with planned weeks is one block. The report answers three questions separately, because a plan that wasn't followed can't be judged by its result.
+
+**Was it done?**
+- **Sets done** and **workouts without any log**, as in [plan against reality](#plan-against-reality).
+- **Weight lifted:** sets times reps times weight, in percent of the planned amount, for sets with a percentage and lifts with a 1RM. It can be over 100%.
+- **Lighter weights:** how often the weight was more than 2 points of the 1RM, or one weight step, below the plan.
+
+Counting only who showed up can hide reduced work. In [a study of cancer patients](https://pubmed.ncbi.nlm.nih.gov/31436734/), 79.5% of sessions were attended, but 85% of the patients needed reduced sets, reps or weights at some point. These measures follow that study's idea.
+
+**Was it as hard as planned?** The average difference between the logged RPE and its target. Less than 1 off counts as planned, and it takes three RPEs to say anything. Sets at least 1 too hard and 1 too easy are also counted, because they cancel out in an average.
+
+**Did the lifts get stronger?** The average [estimated 1RM](#how-the-1rm-is-estimated) of the last two weeks with an estimate, against that of the first two. It takes four weeks with an estimate. Only a change of 5% or more counts as clear:
+
+- Even tested 1RMs typically vary by [about 4.2% between tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), with a range of 0.5 to 12.1% across studies.
+- For two single tests, [Hopkins](https://statistics.sportsci.org/resource/stats/Hopkins_SportsMed_rely_00.pdf) suggests calling a change real from 1.5 to 2 times that variation on. Averages of two weeks vary less, by a factor of √2. That gives 4.5 to 5.9%.
+- It is a cautious limit, and not one tested for estimates from RPE, whose own variation isn't known here. A trained lifter can gain less than 5% in a block, so **unclear often doesn't mean that nothing happened**.
+
+A block counts as followed when at least 80% of the sets were done, and at least 80% of the planned weight was lifted if that is known. This limit is this project's choice, not a tested one.
+
+Known limits:
+
+- **The report can't prove that the plan caused the result.** Sleep, food, stress and learning the lift matter too, and there is nothing to compare with.
+- **The weights use the current 1RM.** One that was entered after the block began makes earlier weights look lighter or heavier than they were. `is_one_rep_max_newer` marks this, and such a lift's weight doesn't decide whether the block was followed.
+- **Different reps can look like a change.** People differ in how many reps they can do at a percentage. `is_other_reps` marks lifts whose top sets at the end differ by 2 reps or more from those at the start.
+- **"Unclear" can appear next to "going up"** in emerging strategies. That one only asks whether to repeat the week, so it reacts to smaller changes.
 
 ## API
 `POST /api/program`
@@ -364,11 +431,92 @@ The response has the program's `id`, `name`, `created_at` time in UTC, `settings
 
 `PATCH /api/programs/{id}` with a new `name` renames a program, and `DELETE /api/programs/{id}` deletes it.
 
-`POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy`, `strength_endurance` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list.
+`POST /api/program/coverage` takes the same body as `POST /api/program` and returns what the program would train. `weeks` has a `total` and the `muscles` for each week, both with the number of `sets` and how many of them train `max_strength`, `max_power`, `hypertrophy`, `strength_endurance` or `other`. `not_counted` lists the exercises that have no muscles in the exercise list. `heaviness` has a list of lifts for each week:
+
+```json
+{
+  "exercise": "Back squat",
+  "reps": 28,
+  "average_percent": 84.3,
+  "reps_at_80": 28,
+  "reps_at_90": 1,
+  "inol": 1.83,
+  "workouts": [{ "day": "monday", "inol": 0.89 }, { "day": "friday", "inol": 0.94 }],
+  "sets_without_percent": 0,
+  "sets_without_one_rep_max": 0
+}
+```
+
+The numbers aren't rounded. `reps_at_80` includes `reps_at_90`. `average_percent` is `null` without reps. The last two count the sets that aren't included.
 
 Each week also has its `mobility`, with the minutes for each of the `positions` and `muscles`.
 
 `GET /api/programs/{id}/coverage` returns the same for a saved program, as `planned` and as `done`, which has only the logged sets.
+
+`GET /api/programs/{id}/adherence` [compares its logs with the plan](#plan-against-reality). `last_workout` has the `week` and `day` of the last one with a log, or is `null`. `weeks` goes up to that week, with a list of lifts for each:
+
+```json
+{
+  "exercise": "Back squat",
+  "planned_sets": 10,
+  "sets_done": 9,
+  "extra_sets": 0,
+  "sets_not_logged": 0,
+  "rpe_difference": 0.5,
+  "rpe_count": 1
+}
+```
+
+`rpe_difference` is the average of `rpe_count` logged RPEs, or `null` without any.
+
+`off_target` lists the lifts that are [consistently off](#when-the-rpe-is-consistently-off). `work` is how the top sets compared with the plan: `less`, `as_planned`, `more`, or `null` if that isn't known, such as without a 1RM.
+
+```json
+{ "exercise": "Back squat", "rpe_difference": 1.2, "workouts": 3, "work": "as_planned", "is_fast": false }
+```
+
+`GET /api/programs/{id}/report` tells [how each block went](#how-a-block-went). `blocks` has those with logs, oldest first:
+
+```json
+{
+  "number": 1,
+  "first_week": 1,
+  "last_week": 6,
+  "is_finished": true,
+  "workouts": 12,
+  "missed_workouts": [{ "week": 4, "day": "friday" }],
+  "is_followed": true,
+  "effort": "as_planned",
+  "result": "up",
+  "planned_sets": 60,
+  "sets_done": 54,
+  "extra_sets": 0,
+  "sets_not_logged": 5,
+  "volume_percent": 91.2,
+  "weights_compared": 11,
+  "lighter": 1,
+  "rpe_difference": 0.3,
+  "rpe_count": 11,
+  "harder": 2,
+  "easier": 0,
+  "lifts": []
+}
+```
+
+Until `is_finished`, only workouts up to the last logged one count. `effort` is `easier`, `as_planned`, `harder` or `unknown`. `result` is `up`, `down`, `unclear`, `mixed` or `unknown`, and goes by what most lifts with a clear change did. Each of the `lifts` has its `exercise`, the same numbers from `planned_sets` to `easier`, `is_one_rep_max_newer`, and its `strength`, which is `null` without an estimate:
+
+```json
+{
+  "weeks": [{ "week": 1, "estimated_one_rep_max_kg": 200.4 }],
+  "first_kg": 200.9,
+  "last_kg": 214.3,
+  "change_percent": 6.7,
+  "outcome": "up",
+  "is_other_reps": false
+}
+```
+
+With fewer than four `weeks`, the numbers after it and the `outcome` are `null`.
 
 `PUT /api/programs/{id}/top-sets` logs one of a saved program's top sets, or replaces its log. `week` counts from 1, and `performed_on` is the date where the user is.
 
