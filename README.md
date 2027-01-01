@@ -337,7 +337,7 @@ Counting only who showed up can hide reduced work. In [a study of cancer patient
 
 **Was it as hard as planned?** The average difference between the logged RPE and its target. Less than 1 off counts as planned, and it takes three RPEs to say anything. Sets at least 1 too hard and 1 too easy are also counted, because they cancel out in an average.
 
-**Did it work?** The average [estimated 1RM](#how-the-1rm-is-estimated) of the last two weeks with an estimate, against that of the first two. It takes four weeks with an estimate. Only a change of 5% or more counts as clear:
+**Did the lifts get stronger?** The average [estimated 1RM](#how-the-1rm-is-estimated) of the last two weeks with an estimate, against that of the first two. It takes four weeks with an estimate. Only a change of 5% or more counts as clear:
 
 - Even tested 1RMs typically vary by [about 4.2% between tests](https://pubmed.ncbi.nlm.nih.gov/32681399/), with a range of 0.5 to 12.1% across studies.
 - For two single tests, [Hopkins](https://statistics.sportsci.org/resource/stats/Hopkins_SportsMed_rely_00.pdf) suggests calling a change real from 1.5 to 2 times that variation on. Averages of two weeks vary less, by a factor of √2. That gives 4.5 to 5.9%.
