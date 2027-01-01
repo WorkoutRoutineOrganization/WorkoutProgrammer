@@ -15,12 +15,12 @@ const FLEXIBLE_RPE: (f64, f64) = (7.0, 9.0);
 /// How many of a lift's latest logged RPEs must all be off target, and by how much, to
 /// call it consistent. One is off by chance often enough, because people misjudge the reps
 /// they have left by about one on average.
-const RPES_TO_JUDGE: usize = 3;
-const MIN_RPE_DIFFERENCE: f64 = 1.0;
+pub(crate) const RPES_TO_JUDGE: usize = 3;
+pub(crate) const MIN_RPE_DIFFERENCE: f64 = 1.0;
 
 /// How far the weight can be from the planned percentage of the 1RM, in points, and still
 /// count as planned. A step on the bar can be more, and then counts instead.
-const PERCENT_TOLERANCE: f64 = 2.0;
+pub(crate) const PERCENT_TOLERANCE: f64 = 2.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Adherence {
@@ -61,8 +61,8 @@ pub enum WorkDone {
 }
 
 /// One logged RPE that has a target.
-struct RpeLog {
-    difference: f64,
+pub(crate) struct RpeLog {
+    pub(crate) difference: f64,
     top_set: Option<TopSetWork>,
 }
 
@@ -190,7 +190,7 @@ impl Database {
 }
 
 /// Compares the logged RPE of an exercise with its target, if it has both.
-fn rpe_log(planned: &Value, log: &ExerciseLog) -> Option<RpeLog> {
+pub(crate) fn rpe_log(planned: &Value, log: &ExerciseLog) -> Option<RpeLog> {
     match log {
         ExerciseLog::TopSet(log) => {
             let top_set = &planned["top_set"];
@@ -249,7 +249,7 @@ fn average(numbers: impl ExactSizeIterator<Item = f64>) -> f64 {
 }
 
 impl LiftAdherence {
-    fn new(exercise: &str) -> Self {
+    pub(crate) fn new(exercise: &str) -> Self {
         Self {
             exercise: exercise.to_owned(),
             planned_sets: 0,
@@ -262,7 +262,7 @@ impl LiftAdherence {
     }
 
     /// Adds the sets of one workout.
-    fn add(&mut self, planned: &Value, log: Option<ExerciseLog>) {
+    pub(crate) fn add(&mut self, planned: &Value, log: Option<ExerciseLog>) {
         let sets = planned_sets(planned).unwrap_or(0);
         let has_top_set = planned["top_set"].is_object();
         match log {
@@ -293,7 +293,7 @@ impl LiftAdherence {
         }
     }
 
-    fn add_rpe(&mut self, difference: f64) {
+    pub(crate) fn add_rpe(&mut self, difference: f64) {
         let earlier = self.rpe_difference.unwrap_or(0.0) * f64::from(self.rpe_count);
         self.rpe_count += 1;
         self.rpe_difference = Some((earlier + difference) / f64::from(self.rpe_count));

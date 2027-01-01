@@ -107,16 +107,16 @@ impl Database {
     }
 }
 
-struct DoneSets {
-    sets: u8,
-    reps: u8,
+pub(crate) struct DoneSets {
+    pub(crate) sets: u8,
+    pub(crate) reps: u8,
     /// `None` if they have no planned percentage or were done with bodyweight alone.
-    weight_kg: Option<f64>,
+    pub(crate) weight_kg: Option<f64>,
 }
 
 /// The logged sets of an exercise. Backoff sets are taken to have the planned reps, and to
 /// be as much lighter than the logged top set as planned.
-fn done_sets(log: &ExerciseLog, exercise: &Value) -> Vec<DoneSets> {
+pub(crate) fn done_sets(log: &ExerciseLog, exercise: &Value) -> Vec<DoneSets> {
     let has_percent = !exercise["percent_of_one_rep_max"].is_null();
     match log {
         ExerciseLog::TopSet(log) => {

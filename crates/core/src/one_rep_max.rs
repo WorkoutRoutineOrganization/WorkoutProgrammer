@@ -38,6 +38,60 @@ pub fn estimate_one_rep_max(weight: f64, reps: u8, rpe: f64) -> Option<f64> {
     Some(weight * 100.0 / percent)
 }
 
+/// The weeks with an estimate that a block needs to compare its start with its end.
+const MIN_WEEKS_TO_COMPARE: usize = 4;
+
+/// How much the estimate must change over a block, in percent, to call it a change.
+///
+/// Tested 1RMs typically vary by about 4.2% between tests. Hopkins suggests 1.5 to 2
+/// times that for the difference between two single tests. Averages of two weeks vary
+/// less by a factor of the square root of 2, which makes it 4.5 to 5.9%.
+const CLEAR_CHANGE_PERCENT: f64 = 5.0;
+
+/// Whether a lift got stronger over a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Up,
+    /// The change is too small to tell from the usual variation.
+    Unclear,
+    Down,
+}
+
+/// How a lift's estimated 1RM changed over a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StrengthChange {
+    /// The averages of the first and the last two weeks.
+    pub first: f64,
+    pub last: f64,
+    pub percent: f64,
+    pub outcome: Outcome,
+}
+
+/// Compares the last two weeks of a block with the first two, from the estimates for the
+/// weeks that have one. `None` with too few of them.
+pub fn strength_change(estimates: &[f64]) -> Option<StrengthChange> {
+    if estimates.len() < MIN_WEEKS_TO_COMPARE {
+        return None;
+    }
+    let first = average(estimates[..2].iter().copied());
+    let last = average(estimates[estimates.len() - 2..].iter().copied());
+    let percent = 100.0 * (last - first) / first;
+    let outcome = if percent >= CLEAR_CHANGE_PERCENT {
+        Outcome::Up
+    } else if percent <= -CLEAR_CHANGE_PERCENT {
+        Outcome::Down
+    } else {
+        Outcome::Unclear
+    };
+    Some(StrengthChange {
+        first,
+        last,
+        percent,
+        outcome,
+    })
+}
+
 /// How a lift is doing in a block of repeated weeks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -211,5 +265,26 @@ mod tests {
     fn one_very_good_week_is_not_a_stall() {
         let lucky = [100.0, 101.0, 105.0, 103.0, 104.0];
         assert_eq!(lift_state(&lucky), LiftState::Progressing);
+    }
+
+    #[test]
+    fn a_block_needs_four_weeks_to_compare_its_start_with_its_end() {
+        assert_eq!(strength_change(&[100.0, 110.0, 120.0]), None);
+        let change = strength_change(&[99.0, 101.0, 90.0, 107.0, 109.0]).unwrap();
+        assert_eq!((change.first, change.last), (100.0, 108.0));
+        assert!((change.percent - 8.0).abs() < 1e-9);
+        assert_eq!(change.outcome, Outcome::Up);
+    }
+
+    #[test]
+    fn small_changes_over_a_block_are_unclear() {
+        let outcome = |last| {
+            let change = strength_change(&[100.0, 100.0, last, last]).unwrap();
+            change.outcome
+        };
+        assert_eq!(outcome(105.0), Outcome::Up);
+        assert_eq!(outcome(104.9), Outcome::Unclear);
+        assert_eq!(outcome(95.1), Outcome::Unclear);
+        assert_eq!(outcome(95.0), Outcome::Down);
     }
 }
