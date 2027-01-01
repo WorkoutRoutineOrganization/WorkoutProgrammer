@@ -261,6 +261,7 @@ The smallest step between two weights that can be loaded is saved as a setting: 
 It is one setting for every exercise, so dumbbells or machines with other steps than the barbell need rounding by hand.
 
 ## Layout
+- `.github/workflows/tests.yml`: runs the tests, clippy and the formatting check on GitHub, for every pull request and on main
 - `crates/core`: the generator, with no web code
 - `crates/core/tests/program_settings.rs`: checks that programs follow their settings, for every intensity and volume
 - `crates/api`: the HTTP API and the database, which also serves the page
