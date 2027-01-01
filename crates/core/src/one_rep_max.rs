@@ -126,6 +126,12 @@ mod tests {
         assert_eq!(rounded(180.0, 1, 10.0), 180.0);
     }
 
+    /// Halfway from 100% for one possible rep to about 95% for two.
+    #[test]
+    fn half_a_rep_left_counts_as_half_a_rep() {
+        assert_eq!(rounded(195.2, 1, 9.5), 200.0);
+    }
+
     #[test]
     fn lifting_what_was_planned_gives_the_planned_one_rep_max() {
         // The guide weights of heavy top sets at RPE 8 and volume top sets at RPE 9.
@@ -194,6 +200,13 @@ mod tests {
             rounded_weeks(&weeks),
             [Some(100.0), Some(110.0), Some(110.0)]
         );
+    }
+
+    /// Weeks 3 and 4 were the best, and don't share a week with the last two.
+    #[test]
+    fn a_lift_is_compared_with_every_earlier_pair_of_weeks() {
+        let estimates = [100.0, 100.0, 108.0, 108.0, 105.0, 105.0];
+        assert_eq!(lift_state(&estimates), LiftState::Stalled);
     }
 
     #[test]

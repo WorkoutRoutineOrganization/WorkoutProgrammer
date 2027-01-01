@@ -274,4 +274,34 @@ mod tests {
         assert_eq!(coverage.muscles[&Muscle::Quads], SetCounts::default());
         assert_eq!(coverage.muscles.len(), Muscle::ALL.len());
     }
+
+    #[test]
+    fn every_quality_adds_up_for_each_muscle() {
+        let muscles = Muscles {
+            direct: vec![Muscle::Chest],
+            indirect: vec![Muscle::Triceps],
+        };
+        // Together these train every quality.
+        let mut coverage = Coverage::default();
+        for (goal, group) in [
+            (Goal::GeneralStrength, group(5, Some(84), Some(2.0))),
+            (Goal::MaxPower, group(3, Some(85), None)),
+            (Goal::Bodybuilding, group(15, None, Some(2.0))),
+            (Goal::GeneralStrength, group(6, Some(64), None)),
+        ] {
+            coverage.add(goal, &muscles, group);
+            coverage.add(goal, &muscles, group);
+        }
+        let expected = |share: f64| SetCounts {
+            sets: 32.0 * share,
+            max_strength: 8.0 * share,
+            max_power: 8.0 * share,
+            hypertrophy: 16.0 * share,
+            strength_endurance: 8.0 * share,
+            other: 8.0 * share,
+        };
+        assert_eq!(coverage.total, expected(1.0));
+        assert_eq!(coverage.muscles[&Muscle::Chest], expected(1.0));
+        assert_eq!(coverage.muscles[&Muscle::Triceps], expected(0.5));
+    }
 }

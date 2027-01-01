@@ -14,4 +14,5 @@ workout-core = { path = "../core" }
 
 [dev-dependencies]
 http-body-util = "0.1"
+proptest.workspace = true
 tower = { version = "0.5", features = ["util"] }

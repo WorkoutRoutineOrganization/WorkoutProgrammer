@@ -285,6 +285,27 @@ The API counts the weekly sets for each of 15 muscle groups, and what those sets
 - **Which muscles an exercise trains is mostly based on anatomy**, not on measured growth. Squats are an exception: they [grew the quads, glutes and adductors, but not the hamstrings](https://link.springer.com/doi/10.1007/s00421-019-04181-y).
 - **Logs have no percentage**, so logged sets are taken to be as heavy as planned.
 
+## Testing
+### Random programs
+Two of the test files, both called `random_programs.rs`, make thousands of random programs and check that the rules in this README hold for each. When one breaks a rule, the test shows about the smallest program that does. They check the app against its own rules, not whether the training works.
+
+Every run makes the same programs, so a test can't fail by chance. To try others, pick another number as the seed, and how many programs each test makes:
+
+```
+PROPTEST_RNG_SEED=2 PROPTEST_CASES=20000 cargo test --workspace --test random_programs
+```
+
+### Testing the tests
+[cargo-mutants](https://mutants.rs) plants one small bug at a time, such as a `<` where there should be a `>`, and runs the tests. A bug that no test notices is a gap. Install it with `cargo install cargo-mutants --locked`. Then check only what your branch changed, or everything, which takes much longer:
+
+```
+git diff origin/main... > /tmp/changes.diff
+PROPTEST_MAX_SHRINK_ITERS=0 cargo mutants --in-diff /tmp/changes.diff
+PROPTEST_MAX_SHRINK_ITERS=0 cargo mutants
+```
+
+The first part of each command skips looking for the smallest failing program, which saves time here. A missed bug isn't always a problem: some changes make no difference to what the code does. Known ones are left out in `.cargo/mutants.toml`.
+
 ## API
 `POST /api/program`
 

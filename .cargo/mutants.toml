@@ -1,0 +1,17 @@
+# Settings for cargo-mutants. The README says how to run it.
+
+# The API's tests also check the core crate.
+test_workspace = true
+
+# Changes that no test can notice, because the result is the same or isn't used.
+exclude_re = [
+    # Both ways of calculating the percentage agree at exactly two reps.
+    "replace < with <= in estimate_one_rep_max",
+    # Planned top sets have an RPE of 8 or 9. That is 1 or 2 reps left, and a set counts as
+    # hard with up to 5, so dividing 10 by the RPE instead changes nothing.
+    "replace - with / in planned_groups",
+    # The API answers the same whether there was a 1RM to delete or not.
+    "Database::delete_one_rep_max",
+    # Only a broken database gives the other errors.
+    "sqlite_error_code\\(\\) == Some\\(ErrorCode::ConstraintViolation\\) with true",
+]
